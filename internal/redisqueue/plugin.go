@@ -219,6 +219,9 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 		return
 	}
 	Enqueue(payload)
+	if detail.Generate && UsageStatisticsEnabled() {
+		writeLocalUsage(detail, sessionID, executionID, authType, provider, modelName, usageDetail.CostDetails)
+	}
 }
 
 type queuedUsageDetail struct {

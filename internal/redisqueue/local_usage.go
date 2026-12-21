@@ -1,0 +1,82 @@
+package redisqueue
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
+)
+
+// Local opt-in accounting, independent of the destructive management queue.
+// No payloads, URLs, access keys, identities, raw headers or error bodies.
+var localModel = regexp.MustCompile(`^(gpt-|o[1-9])[a-zA-Z0-9.-]{1,70}$`)
+
+func localHash(s string) string {
+	if s == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:16])
+}
+
+func writeLocalUsage(d requestDetail, session, execution, kind, provider, model string, cost *coreusage.CostDetails) {
+	dir := os.Getenv("CPA_LOCAL_USAGE_DIR")
+	if !filepath.IsAbs(dir) {
+		return
+	}
+	st, err := os.Lstat(dir)
+	if err != nil || !st.IsDir() || st.Mode().Perm()&0077 != 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+		return
+	}
+	switch kind {
+	case "oauth":
+		if provider != "codex" {
+			kind = "other"
+		}
+	case "apikey", "api_key":
+		kind = "api_key"
+	default:
+		kind = "other"
+	}
+	if i := strings.LastIndexByte(model, '/'); i >= 0 {
+		model = model[i+1:]
+	}
+	if !localModel.MatchString(model) {
+		model = "other"
+	}
+	row := map[string]any{
+		"at": d.Timestamp.UnixMilli(), "id": localHash(execution), "session": localHash(session),
+		"account": localHash(d.AuthIndex), "kind": kind, "model": model, "failed": d.Failed,
+		"input": d.Tokens.InputTokens, "cached": d.Tokens.CacheReadTokens, "output": d.Tokens.OutputTokens,
+		"tokens": d.Tokens.TotalTokens,
+	}
+	if kind == "api_key" && cost != nil && cost.Cost != nil {
+		row["reportedCost"] = *cost.Cost
+	}
+	b, err := json.Marshal(row)
+	if err != nil {
+		return
+	}
+	month := d.Timestamp.In(time.FixedZone("CST", 8*3600)).Format("2006-01")
+	f, err := os.OpenFile(filepath.Join(dir, month+".jsonl"), os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	st, err = f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
+		return
+	}
+	stat := st.Sys().(*syscall.Stat_t)
+	if stat.Uid != uint32(os.Getuid()) || stat.Nlink != 1 {
+		return
+	}
+	_, _ = f.Write(append(b, '\n'))
+}
