@@ -28,6 +28,7 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -863,6 +864,9 @@ func (r *UsageReporter) failFromErrors(_ context.Context, errs ...error) usage.F
 	for _, err := range errs {
 		if err == nil {
 			continue
+		}
+		if local, ok := errors.AsType[*proxyutil.LocalProxyError](err); ok {
+			return usage.Failure{Code: "local_proxy", StatusCode: local.StatusCode()}
 		}
 		if r != nil && r.homeSelection != nil {
 			return cliproxyauth.UsageFailureFromError(r.provider, err, rules)

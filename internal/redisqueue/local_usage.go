@@ -57,6 +57,20 @@ func writeLocalUsage(d requestDetail, session, execution, kind, provider, model 
 		"input": d.Tokens.InputTokens, "cached": d.Tokens.CacheReadTokens, "output": d.Tokens.OutputTokens,
 		"tokens": d.Tokens.TotalTokens,
 	}
+	if d.Failed {
+		// Only a fixed category leaves this process. A generic 500 or EOF
+		// cannot tell us whether a provider or the network was at fault.
+		switch {
+		case d.Fail.Code == "local_proxy":
+			row["failure"] = "local_proxy"
+		case d.Fail.StatusCode == 401 || d.Fail.StatusCode == 403:
+			row["failure"] = "access"
+		case d.Fail.StatusCode == 429:
+			row["failure"] = "rate_limit"
+		default:
+			row["failure"] = "other"
+		}
+	}
 	if kind == "api_key" && cost != nil && cost.Cost != nil {
 		row["reportedCost"] = *cost.Cost
 	}

@@ -264,7 +264,7 @@ func (d *httpConnectDialer) DialContext(ctx context.Context, network, addr strin
 	if !ok {
 		return nil, errors.New("HTTP proxy base dialer does not support context cancellation")
 	}
-	proxyConn, errDial := contextDialer.DialContext(ctx, network, proxyDialAddr(d.proxyURL))
+	proxyConn, errDial := dialProxyEndpoint(ctx, contextDialer, network, proxyDialAddr(d.proxyURL))
 	if errDial != nil {
 		return nil, fmt.Errorf("dial HTTP proxy failed: %w", errDial)
 	}
