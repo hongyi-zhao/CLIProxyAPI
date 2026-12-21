@@ -180,6 +180,7 @@ func (s *Service) Run(ctx context.Context) error {
 	// In socket mode systemd owns the backlog. Do not accept any connections
 	// until the local auth store, model registry and scheduler are populated.
 	activated := api.LocalSocketEnabled()
+	discoverAccounts := os.Getenv("CPA_CODEX_ACCOUNT_MODELS") == "1" && !homeEnabled && s.coreManager != nil
 	startHTTP := func() {
 		s.serverErr = make(chan error, 1)
 		go func() {
@@ -190,7 +191,7 @@ func (s *Service) Run(ctx context.Context) error {
 			}
 		}()
 	}
-	if !activated {
+	if !activated && !discoverAccounts {
 		startHTTP()
 		time.Sleep(100 * time.Millisecond)
 		if currentCfg := s.currentConfig(); currentCfg != nil {
@@ -241,12 +242,14 @@ func (s *Service) Run(ctx context.Context) error {
 		s.configRuntimeMu.Unlock()
 	}
 
-	if os.Getenv("CPA_CODEX_ACCOUNT_MODELS") == "1" && !homeEnabled && s.coreManager != nil && s.pluginHost == nil {
+	// The standard builder always creates a plugin host, even when no plugins
+	// are configured. Its presence does not imply it owns OAuth accounts.
+	if discoverAccounts {
 		s.coreManager.StartCodexCatalog(ctx, func(ctx context.Context, a *coreauth.Auth) {
 			s.refreshModelRegistrationForAuthWithContext(ctx, a, nil)
 		})
 	}
-	if activated {
+	if activated || discoverAccounts {
 		if !homeEnabled && s.coreManager != nil && s.pluginHost == nil {
 			s.registerModelsForAuthBatch(ctx, s.coreManager.List())
 			s.coreManager.RefreshSchedulerAll()
@@ -257,7 +260,7 @@ func (s *Service) Run(ctx context.Context) error {
 		if model := os.Getenv("CPA_REQUIRED_MODEL"); model != "" && len(registry.GetGlobalRegistry().GetModelProviders(model)) == 0 && !s.coreManager.CodexCatalog().WaitingForEntitlement(model) {
 			return fmt.Errorf("cliproxy: required model %q not registered, leaving connections queued", model)
 		}
-		log.Info("local model registration complete; accepting queued connections")
+		log.Info("local model registration complete; ready to accept connections")
 		startHTTP()
 	}
 
