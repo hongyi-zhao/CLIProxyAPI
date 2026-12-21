@@ -126,6 +126,16 @@ func normalizeNativeResponsesEffortDocWithItems(doc *ojson.Doc, docValid bool, i
 		})
 	}
 
+	// A replay can contain efforts valid only on a previous model. Keep
+	// validating the live update and the baseline against the current one.
+	lastUpdate := -1
+	for i := len(targets) - 1; i >= 0; i-- {
+		t := targets[i]
+		if effort := doc.Get(t.path); t.inputIdx >= 0 && effort.Type == ojson.String && strings.TrimSpace(effort.String()) != "" {
+			lastUpdate = t.inputIdx
+			break
+		}
+	}
 	modified := false
 	for _, target := range targets {
 		effort := doc.Get(target.path)
@@ -135,6 +145,12 @@ func normalizeNativeResponsesEffortDocWithItems(doc *ojson.Doc, docValid bool, i
 		config := ThinkingConfig{Mode: ModeLevel, Level: ThinkingLevel(strings.ToLower(strings.TrimSpace(effort.String())))}
 		validated, errValidate := ValidateConfig(config, modelInfo, fromFormat, toFormat, false)
 		if errValidate != nil {
+			if target.inputIdx >= 0 && target.inputIdx < lastUpdate {
+				switch config.Level {
+				case LevelNone, LevelMinimal, LevelLow, LevelMedium, LevelHigh, LevelXHigh, LevelMax, "disabled":
+					continue
+				}
+			}
 			return inputItems, modified, errValidate
 		}
 
