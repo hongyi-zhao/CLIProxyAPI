@@ -105,6 +105,7 @@ type reviewedInPlaceByteWrite struct {
 }
 
 var reviewedInPlaceByteWrites = map[string]reviewedInPlaceByteWrite{
+	"sdk/cliproxy/session/identity.go":                              {1, "rootHasher copies a string into its private scratch array for synchronous hash writes; no JSON parser reads the array"},
 	"internal/kvstore/bolt_store.go":                                {1, "copies into a freshly allocated envelope before publication; no no-copy JSON result can alias the destination"},
 	"internal/translator/common/apply_patch_responses.go":           {1, "shifts [][]byte item references in a private output slice; no byte of any JSON payload is rewritten"},
 	"internal/translator/common/gemini.go":                          {1, "copies [][]byte content references into a freshly allocated output slice; no byte of any JSON payload is rewritten"},
