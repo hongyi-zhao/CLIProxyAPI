@@ -177,18 +177,25 @@ func (s *Service) Run(ctx context.Context) error {
 		s.hooks.OnBeforeStart(s.currentConfig())
 	}
 
-	s.serverErr = make(chan error, 1)
-	go func() {
-		if errStart := s.server.Start(); errStart != nil {
-			s.serverErr <- errStart
-		} else {
-			s.serverErr <- nil
+	// In socket mode systemd owns the backlog. Do not accept any connections
+	// until the local auth store, model registry and scheduler are populated.
+	activated := api.LocalSocketEnabled()
+	startHTTP := func() {
+		s.serverErr = make(chan error, 1)
+		go func() {
+			if errStart := s.server.Start(); errStart != nil {
+				s.serverErr <- errStart
+			} else {
+				s.serverErr <- nil
+			}
+		}()
+	}
+	if !activated {
+		startHTTP()
+		time.Sleep(100 * time.Millisecond)
+		if currentCfg := s.currentConfig(); currentCfg != nil {
+			fmt.Printf("API server started successfully on: %s:%d\n", currentCfg.Host, currentCfg.Port)
 		}
-	}()
-
-	time.Sleep(100 * time.Millisecond)
-	if currentCfg := s.currentConfig(); currentCfg != nil {
-		fmt.Printf("API server started successfully on: %s:%d\n", currentCfg.Host, currentCfg.Port)
 	}
 
 	s.configRuntimeMu.Lock()
@@ -232,6 +239,21 @@ func (s *Service) Run(ctx context.Context) error {
 		s.configRuntimeMu.Lock()
 		s.syncPluginModelRuntime(ctx)
 		s.configRuntimeMu.Unlock()
+	}
+
+	if activated {
+		if !homeEnabled && s.coreManager != nil && s.pluginHost == nil {
+			s.registerModelsForAuthBatch(ctx, s.coreManager.List())
+			s.coreManager.RefreshSchedulerAll()
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if model := os.Getenv("CPA_REQUIRED_MODEL"); model != "" && len(registry.GetGlobalRegistry().GetModelProviders(model)) == 0 {
+			return fmt.Errorf("cliproxy: required model %q not registered, leaving connections queued", model)
+		}
+		log.Info("local model registration complete; accepting queued connections")
+		startHTTP()
 	}
 
 	s.registerModelRefreshCallback()

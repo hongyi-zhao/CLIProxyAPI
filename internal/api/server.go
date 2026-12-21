@@ -334,7 +334,7 @@ func (s *Server) Start() error {
 	}
 
 	addr := s.server.Addr
-	listener, errListen := net.Listen("tcp", addr)
+	listener, errListen := gatewayListener(addr)
 	if errListen != nil {
 		return fmt.Errorf("failed to start HTTP server: %v", errListen)
 	}
@@ -488,7 +488,11 @@ func (s *Server) Stop(ctx context.Context) error {
 		if cfg := s.getConfig(); cfg != nil {
 			drainTimeout = cfg.ShutdownTimeoutSeconds
 		}
-		if drainTimeout > 0 {
+		if LocalSocketEnabled() {
+			// A request may have started just after the installer's idle check.
+			// systemd retains the listener and bounds the process stop time.
+			errCloseServer = s.server.Shutdown(context.Background())
+		} else if drainTimeout > 0 {
 			// Bound the drain by the configured timeout even when the caller's
 			// context is more generous: shutdown must never hang longer than the
 			// operator chose. A tighter caller deadline still wins via parent ctx.
