@@ -215,6 +215,7 @@ func (h *Handler) APICall(c *gin.Context) {
 	}
 	httpClient.Transport = h.apiCallTransport(auth, requestProxyURL)
 
+	started := time.Now()
 	resp, errDo := httpClient.Do(req)
 	if errDo != nil {
 		log.WithError(errDo).Debug("management APICall request failed")
@@ -233,6 +234,9 @@ func (h *Handler) APICall(c *gin.Context) {
 		return
 	}
 
+	if auth != nil && tokenResolved && requestProxyURL == "" && hostOverride == "" && body.Data == "" {
+		h.authManager.CodexCatalog().ObserveUsage(auth, resp, respBody, started)
+	}
 	c.JSON(http.StatusOK, apiCallResponse{
 		StatusCode: resp.StatusCode,
 		Header:     resp.Header,

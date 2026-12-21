@@ -162,12 +162,11 @@ func (c *CodexCatalog) load(ctx context.Context, a *Auth, previous accountCatalo
 	defer cancel()
 	var models, usage []byte
 	var ms, us int
-	var observed time.Time
+	started := c.now()
 	var wg sync.WaitGroup
 	wg.Go(func() { models, ms = c.get(ctx, a.Clone(), "codex/models?client_version="+version, version) })
 	wg.Go(func() {
 		usage, us = c.get(ctx, a.Clone(), "wham/usage", version)
-		observed = c.now()
 	})
 	wg.Wait()
 	now := c.now()
@@ -179,13 +178,10 @@ func (c *CodexCatalog) load(ctx context.Context, a *Auth, previous accountCatalo
 	if previous.identity == next.identity {
 		next.quota = previous.quota
 	}
-	var plan struct {
-		Type  string           `json:"plan_type"`
-		Limit *codexUsageLimit `json:"rate_limit"`
-	}
+	var plan codexUsageResponse
 	if us == 200 && json.Unmarshal(usage, &plan) == nil {
 		next.plan = strings.TrimSpace(strings.ToLower(plan.Type))
-		if q, known := plan.Limit.observation(observed); known {
+		if q, known := plan.Limit.observation(started); known {
 			next.quota = q
 		}
 	}
@@ -323,6 +319,10 @@ func (c *CodexCatalog) Refresh(ctx context.Context, interactive bool) {
 					return
 				}
 				c.mu.Lock()
+				// A dashboard poll may have completed while either catalog request was pending.
+				if current := c.entries[a.ID]; current.identity == next.identity && current.quota.at.After(next.quota.at) {
+					next.quota = current.quota
+				}
 				c.entries[a.ID] = next
 				c.mu.Unlock()
 				if prev.state == "" || prev.state != next.state || prev.plan != next.plan || !slices.EqualFunc(prev.models, next.models, func(x, y accountModel) bool { return string(x.raw) == string(y.raw) }) {
@@ -398,6 +398,9 @@ func (c *CodexCatalog) Status(id string) map[string]any {
 		slugs = append(slugs, m.Slug)
 	}
 	status := map[string]any{"source": "codex/models + wham/usage", "state": item.state, "plan": item.plan, "fetched_at": item.fetched.UTC(), "models": slugs}
+	if !item.quota.at.IsZero() {
+		status["usage_checked_at"] = item.quota.at.UTC()
+	}
 	if until := c.quotaUntil(a, "", c.now()); !until.IsZero() {
 		status["quota_blocked_until"] = until.UTC()
 	}

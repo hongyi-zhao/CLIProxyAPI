@@ -6,12 +6,56 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/MoeForge/moego/json"
 )
 
 // The usage endpoint describes entitlement and temporary availability separately.
 // Never withdraw a model from the registry just because its quota is spent.
 type codexQuotaObservation struct {
 	at, until time.Time
+}
+
+type codexUsageResponse struct {
+	Type  string           `json:"plan_type"`
+	Limit *codexUsageLimit `json:"rate_limit"`
+}
+
+// ObserveUsage reuses a management poll for this exact credential. An arbitrary
+// management proxy request must not be able to change another account's routes.
+func (c *CodexCatalog) ObserveUsage(a *Auth, resp *http.Response, data []byte, started time.Time) {
+	if c == nil || a == nil || !eligibleCodex(a) || resp == nil || resp.StatusCode != http.StatusOK {
+		return
+	}
+	req := resp.Request
+	if req == nil || req.Response != nil || req.Method != http.MethodGet || req.URL == nil ||
+		req.URL.String() != catalogOrigin+"wham/usage" || req.Host != req.URL.Host {
+		return
+	}
+	id, _ := a.Metadata["account_id"].(string)
+	token, _ := a.Metadata["access_token"].(string)
+	if id == "" || token == "" || req.Header.Get("ChatGPT-Account-Id") != id ||
+		req.Header.Get("Authorization") != "Bearer "+token {
+		return
+	}
+	var usage codexUsageResponse
+	if json.Unmarshal(data, &usage) != nil {
+		return
+	}
+	q, known := usage.Limit.observation(started)
+	if !known {
+		return
+	}
+	identity := accountKey(a)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	item, ok := c.entries[a.ID]
+	if !ok || item.identity != identity || !q.at.After(item.quota.at) {
+		return
+	}
+	// Only the full catalog lookup can publish or revoke model entitlements.
+	item.quota = q
+	c.entries[a.ID] = item
 }
 
 type codexUsageWindow struct {

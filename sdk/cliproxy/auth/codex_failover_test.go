@@ -178,6 +178,60 @@ func TestCodexQuotaWindowEvidence(t *testing.T) {
 	}
 }
 
+func TestCodexQuotaPanelObservation(t *testing.T) {
+	m, _, c, _ := quotaTestPool(t, true)
+	a, _ := m.GetByID("quota-a")
+	req, err := http.NewRequest(http.MethodGet, catalogOrigin+"wham/usage", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer fixture")
+	req.Header.Set("ChatGPT-Account-Id", a.ID)
+	resp := &http.Response{Request: req, StatusCode: 200}
+	empty := []byte(`{"rate_limit":{"allowed":false}}`)
+	available := []byte(`{"rate_limit":{"allowed":true}}`)
+	initial := c.entry(a).quota.at
+	for _, invalid := range []func(*http.Response){
+		func(r *http.Response) { r.StatusCode = 503 },
+		func(r *http.Response) { r.Request.Method = http.MethodPost },
+		func(r *http.Response) { r.Request.Host = "elsewhere.invalid" },
+		func(r *http.Response) { r.Request.URL.Path += "/unrelated" },
+		func(r *http.Response) { r.Request.Response = &http.Response{} },
+		func(r *http.Response) { r.Request.Header.Set("Authorization", "Bearer wrong") },
+		func(r *http.Response) { r.Request.Header.Set("ChatGPT-Account-Id", "quota-b") },
+	} {
+		bad := *resp
+		bad.Request = req.Clone(t.Context())
+		invalid(&bad)
+		c.ObserveUsage(a, &bad, empty, time.Now())
+		if c.entry(a).quota.at != initial {
+			t.Fatal("accepted unrelated management response")
+		}
+	}
+	// A slower catalog lookup and a slower panel request both report the
+	// previous healthy state after a newer request has observed exhaustion.
+	oldGet := c.get
+	c.get = func(ctx context.Context, auth *Auth, path, version string) ([]byte, int) {
+		if path == "wham/usage" && auth.ID == a.ID {
+			c.ObserveUsage(a, resp, empty, time.Now())
+		}
+		return oldGet(ctx, auth, path, version)
+	}
+	c.invalidate(a.ID)
+	c.Refresh(t.Context(), false)
+	c.ObserveUsage(a, resp, available, initial)
+	call := func(want string) {
+		t.Helper()
+		out, err := m.Execute(t.Context(), []string{"codex"}, exec.Request{Model: "common"}, exec.Options{})
+		if err != nil || string(out.Payload) != want {
+			t.Fatalf("got %s, %v, want %s", out.Payload, err, want)
+		}
+	}
+	call("quota-b")
+	c.ObserveUsage(a, resp, available, time.Now())
+	call("quota-a")
+}
+
 func TestCodexFallbackBeforeOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string
