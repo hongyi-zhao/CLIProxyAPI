@@ -755,7 +755,7 @@ func (m *Manager) buildCodexContinuityCandidates(
 			continue
 		}
 		checkModel := m.selectionModelForAuth(candidate, model)
-		blocked, reason, next := isAuthBlockedForModelForRequest(ctx, candidate, checkModel, now, opts.Headers)
+		blocked, reason, next := m.routeBlock(ctx, candidate, checkModel, now, opts.Headers)
 		if blocked && (reason != blockReasonCooldown || !isQuotaCooldownBlock(candidate, checkModel, now)) {
 			continue
 		}

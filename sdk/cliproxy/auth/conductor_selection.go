@@ -1135,7 +1135,7 @@ func (m *Manager) availableAuthsForRouteModelForRequest(ctx context.Context, aut
 	var blockingReasons CredentialBlockingSummary
 	for _, candidate := range auths {
 		checkModel := m.selectionModelForAuth(candidate, routeModel)
-		blocked, reason, next := isAuthBlockedForModelForRequest(ctx, candidate, checkModel, now, clientHeaders...)
+		blocked, reason, next := m.routeBlock(ctx, candidate, checkModel, now, clientHeaders...)
 		if !blocked {
 			priority := authPriority(candidate)
 			availableByPriority[priority] = append(availableByPriority[priority], candidate)
@@ -1991,6 +1991,9 @@ func (m *Manager) closestCooldownWaitWithAttemptedForRequest(ctx context.Context
 		if strings.TrimSpace(model) != "" {
 			checkModel = m.selectionModelForAuth(auth, model)
 		}
+		if !m.CodexCatalog().quotaUntil(auth, checkModel, now).IsZero() {
+			continue
+		}
 		retryEligible, next := retryRoundAvailabilityForAuthForRequest(ctx, auth, checkModel, now, clientHeaders...)
 		if !retryEligible {
 			continue
@@ -2095,6 +2098,9 @@ func (m *Manager) retryAllowedForRequest(ctx context.Context, attempt int, provi
 		checkModel := model
 		if strings.TrimSpace(model) != "" {
 			checkModel = m.selectionModelForAuth(auth, model)
+		}
+		if !m.CodexCatalog().quotaUntil(auth, checkModel, now).IsZero() {
+			continue
 		}
 		if retryEligible, _ := retryRoundAvailabilityForAuthForRequest(ctx, auth, checkModel, now, clientHeaders...); retryEligible {
 			return true
@@ -2641,6 +2647,10 @@ func (m *Manager) advanceSyncedVersion(version uint64) {
 func (m *Manager) routeAwareSelectionRequired(auth *Auth, routeModel string) bool {
 	if auth == nil || strings.TrimSpace(routeModel) == "" {
 		return false
+	}
+	// The precomputed scheduler shards do not contain live usage snapshots.
+	if !m.CodexCatalog().quotaUntil(auth, routeModel, time.Now()).IsZero() {
+		return true
 	}
 	if m.usesPublishedModelRoutes(auth) {
 		if isCopilotAuth(auth) {
@@ -3807,7 +3817,7 @@ func (m *Manager) inspectPoolAvailabilityForModelAt(
 			snap.otherCandidates++
 		}
 		checkModel := m.selectionModelForAuth(candidate, model)
-		blocked, reason, next := isAuthBlockedForModelForRequest(ctx, candidate, checkModel, now, opts.Headers)
+		blocked, reason, next := m.routeBlock(ctx, candidate, checkModel, now, opts.Headers)
 		if !blocked {
 			snap.hasUnblocked = true
 			if !hasExcluded {
@@ -4036,7 +4046,7 @@ func (m *Manager) warnLogAuthUnavailable(ctx context.Context, providers []string
 		}
 		totalCandidates++
 		checkModel := m.selectionModelForAuth(candidate, model)
-		blocked, reason, next := isAuthBlockedForModelForRequest(ctx, candidate, checkModel, now, opts.Headers)
+		blocked, reason, next := m.routeBlock(ctx, candidate, checkModel, now, opts.Headers)
 		if blocked && reason == blockReasonCooldown {
 			coolingSummaries = append(coolingSummaries, authCoolingSummary(candidate, checkModel, next, now))
 		}

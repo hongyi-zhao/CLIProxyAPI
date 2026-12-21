@@ -43,6 +43,7 @@ type accountCatalog struct {
 	checked, fetched time.Time
 	plan, state      string
 	models           []accountModel
+	quota            codexQuotaObservation
 }
 
 func accountKey(a *Auth) [32]byte {
@@ -161,9 +162,13 @@ func (c *CodexCatalog) load(ctx context.Context, a *Auth, previous accountCatalo
 	defer cancel()
 	var models, usage []byte
 	var ms, us int
+	var observed time.Time
 	var wg sync.WaitGroup
 	wg.Go(func() { models, ms = c.get(ctx, a.Clone(), "codex/models?client_version="+version, version) })
-	wg.Go(func() { usage, us = c.get(ctx, a.Clone(), "wham/usage", version) })
+	wg.Go(func() {
+		usage, us = c.get(ctx, a.Clone(), "wham/usage", version)
+		observed = c.now()
+	})
 	wg.Wait()
 	now := c.now()
 	next := accountCatalog{identity: accountKey(a), checked: now, state: "unavailable"}
@@ -171,11 +176,18 @@ func (c *CodexCatalog) load(ctx context.Context, a *Auth, previous accountCatalo
 		next.state = "denied"
 		return next
 	}
+	if previous.identity == next.identity {
+		next.quota = previous.quota
+	}
 	var plan struct {
-		Type string `json:"plan_type"`
+		Type  string           `json:"plan_type"`
+		Limit *codexUsageLimit `json:"rate_limit"`
 	}
 	if us == 200 && json.Unmarshal(usage, &plan) == nil {
 		next.plan = strings.TrimSpace(strings.ToLower(plan.Type))
+		if q, known := plan.Limit.observation(observed); known {
+			next.quota = q
+		}
 	}
 	if ms == 200 && next.plan != "" {
 		if list, ok := parseAccountModels(models, next.plan); ok {
@@ -187,7 +199,7 @@ func (c *CodexCatalog) load(ctx context.Context, a *Auth, previous accountCatalo
 	// endpoint is unavailable. Neither auth failures nor a successful empty
 	// catalog are transient failures.
 	if previous.identity == next.identity && !previous.fetched.IsZero() && now.Sub(previous.fetched) < catalogGrace && (next.plan == "" || next.plan == previous.plan) {
-		previous.checked, previous.state = now, "stale"
+		previous.checked, previous.state, previous.quota = now, "stale", next.quota
 		return previous
 	}
 	return next
@@ -296,7 +308,7 @@ func (c *CodexCatalog) Refresh(ctx context.Context, interactive bool) {
 			current[a.ID] = true
 			prev := c.entry(a)
 			ttl := catalogTTL
-			if interactive || prev.state != "live" {
+			if interactive || prev.state != "live" || !c.quotaUntil(a, "", c.now()).IsZero() {
 				ttl = catalogRetry
 			}
 			if c.now().Sub(prev.checked) < ttl && (prev.fetched.IsZero() || c.now().Sub(prev.fetched) < catalogGrace) {
@@ -385,7 +397,11 @@ func (c *CodexCatalog) Status(id string) map[string]any {
 	for _, m := range item.models {
 		slugs = append(slugs, m.Slug)
 	}
-	return map[string]any{"source": "codex/models + wham/usage", "state": item.state, "plan": item.plan, "fetched_at": item.fetched.UTC(), "models": slugs}
+	status := map[string]any{"source": "codex/models + wham/usage", "state": item.state, "plan": item.plan, "fetched_at": item.fetched.UTC(), "models": slugs}
+	if until := c.quotaUntil(a, "", c.now()); !until.IsZero() {
+		status["quota_blocked_until"] = until.UTC()
+	}
+	return status
 }
 
 // Manifest combines only published OAuth routes, retaining server instructions,
