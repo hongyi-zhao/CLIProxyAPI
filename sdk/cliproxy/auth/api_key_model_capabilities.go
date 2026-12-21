@@ -263,9 +263,14 @@ func lookupCodexOAuthModelCapability(auth *Auth, upstreamModel string) (*registr
 	if auth == nil || auth.AuthKind() != AuthKindOAuth || !strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") {
 		return nil, false
 	}
+	selected := strings.TrimSpace(thinking.ParseSuffix(strings.TrimSpace(upstreamModel)).ModelName)
+	for _, model := range registry.GetGlobalRegistry().GetModelsForClient(auth.ID) {
+		if model != nil && strings.EqualFold(model.ID, selected) {
+			return model, true
+		}
+	}
 	models := CodexModelsForPlan(auth.Attributes["plan_type"],
 		registry.GetCodexProModels, registry.GetCodexPlusModels, registry.GetCodexTeamModels, registry.GetCodexFreeModels)
-	selected := strings.TrimSpace(thinking.ParseSuffix(strings.TrimSpace(upstreamModel)).ModelName)
 	for _, model := range models {
 		if model != nil && strings.EqualFold(model.ID, selected) {
 			return model, true

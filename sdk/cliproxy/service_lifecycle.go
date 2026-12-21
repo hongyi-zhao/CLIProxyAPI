@@ -241,6 +241,11 @@ func (s *Service) Run(ctx context.Context) error {
 		s.configRuntimeMu.Unlock()
 	}
 
+	if os.Getenv("CPA_CODEX_ACCOUNT_MODELS") == "1" && !homeEnabled && s.coreManager != nil && s.pluginHost == nil {
+		s.coreManager.StartCodexCatalog(ctx, func(ctx context.Context, a *coreauth.Auth) {
+			s.refreshModelRegistrationForAuthWithContext(ctx, a, nil)
+		})
+	}
 	if activated {
 		if !homeEnabled && s.coreManager != nil && s.pluginHost == nil {
 			s.registerModelsForAuthBatch(ctx, s.coreManager.List())
@@ -249,7 +254,7 @@ func (s *Service) Run(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if model := os.Getenv("CPA_REQUIRED_MODEL"); model != "" && len(registry.GetGlobalRegistry().GetModelProviders(model)) == 0 {
+		if model := os.Getenv("CPA_REQUIRED_MODEL"); model != "" && len(registry.GetGlobalRegistry().GetModelProviders(model)) == 0 && !s.coreManager.CodexCatalog().WaitingForEntitlement(model) {
 			return fmt.Errorf("cliproxy: required model %q not registered, leaving connections queued", model)
 		}
 		log.Info("local model registration complete; accepting queued connections")

@@ -26,6 +26,11 @@ const (
 
 type catalogProxyContextKey struct{}
 
+// AccountCatalogContext bounds a single remote account catalog lookup, including plan verification.
+func AccountCatalogContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, 8*time.Second)
+}
+
 func withCatalogProxyURL(ctx context.Context, proxyURL string) context.Context {
 	if ctx == nil {
 		ctx = context.Background()

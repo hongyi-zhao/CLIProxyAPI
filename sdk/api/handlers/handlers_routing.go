@@ -288,6 +288,11 @@ func nativeInteractionsExecutionError() *interfaces.ErrorMessage {
 // router selected a built-in provider, it skips model->provider resolution and uses the router's
 // provider (with an optional target model); otherwise it falls back to the registry-based path.
 func (h *BaseAPIHandler) providersForExecution(modelName, originalRequestedModel string, allowImageModel bool, routeDecision modelRouteDecision, execOptions modelExecutionOptions, requestContexts ...context.Context) ([]string, string, *interfaces.ErrorMessage) {
+	if h != nil && len(requestContexts) > 0 {
+		if live := h.AuthManager.CodexCatalog(); live != nil {
+			live.Refresh(requestContexts[0], false)
+		}
+	}
 	forcedProvider := strings.ToLower(strings.TrimSpace(execOptions.ForcedProvider))
 	if forcedProvider != "" {
 		if routeDecision.ExecutorPluginID != "" {
@@ -323,8 +328,16 @@ func (h *BaseAPIHandler) providersForExecution(modelName, originalRequestedModel
 	}
 	providers, model, errMsg := h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
 	if len(requestContexts) > 0 && h != nil && h.AuthManager != nil && errMsg != nil && errMsg.StatusCode == http.StatusBadRequest && len(RegisteredModelProviders(modelName, thinking.ParseSuffix(modelName).ModelName)) == 0 {
+		live := h.AuthManager.CodexCatalog()
+		live.Refresh(requestContexts[0], true)
 		h.AuthManager.EnsureLazyAntigravityCatalog(requestContexts[0], modelName)
-		return h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
+		providers, model, errMsg = h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
+		if errMsg != nil && live.Unavailable() {
+			return nil, "", &interfaces.ErrorMessage{StatusCode: http.StatusServiceUnavailable, Error: errors.New("Codex account catalogs temporarily unavailable"), Addon: http.Header{"Retry-After": {"15"}}}
+		}
+		if errMsg != nil && live.HasAccounts() && strings.Contains(errMsg.Error.Error(), "unknown provider for model") {
+			errMsg.Error = errors.New(strings.Replace(errMsg.Error.Error(), "unknown provider for model", "no eligible account advertises model", 1))
+		}
 	}
 	return providers, model, errMsg
 }

@@ -360,6 +360,11 @@ func (h *Handler) GetAuthFileModels(c *gin.Context) {
 	}
 
 	// Get models from registry
+	var catalog map[string]any
+	if live := h.authManager.CodexCatalog(); live != nil {
+		live.Refresh(c.Request.Context(), true)
+		catalog = live.Status(authID)
+	}
 	reg := registry.GetGlobalRegistry()
 	models := reg.GetModelsForClient(authID)
 
@@ -380,7 +385,11 @@ func (h *Handler) GetAuthFileModels(c *gin.Context) {
 		result = append(result, entry)
 	}
 
-	c.JSON(200, gin.H{"models": result})
+	response := gin.H{"models": result}
+	if catalog != nil {
+		response["catalog"] = catalog
+	}
+	c.JSON(200, response)
 }
 
 // List auth files from disk when the auth manager is unavailable.

@@ -47,6 +47,27 @@ func (s *Server) forwardCodexModels(c *gin.Context) bool {
 		return false
 	}
 	manager := s.handlers.AuthManager
+	if live := manager.CodexCatalog(); live.HasAccounts() {
+		live.SetClientVersion(c.Query("client_version"))
+		live.Refresh(c.Request.Context(), true)
+		if cfg := s.getConfig(); cfg != nil && cfg.ForceModelPrefix {
+			return false
+		}
+		body, etag, populated := live.Manifest()
+		if live.Unavailable() && !populated {
+			c.Header("Retry-After", "15")
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Codex account catalogs temporarily unavailable"})
+			return true
+		}
+		c.Header("Cache-Control", "private, no-cache")
+		c.Header("ETag", etag)
+		if c.GetHeader("If-None-Match") == etag {
+			c.Status(http.StatusNotModified)
+			return true
+		}
+		c.Data(http.StatusOK, "application/json", body)
+		return true
+	}
 	ctx := context.WithValue(c.Request.Context(), "gin", c)
 	selected, err := manager.SelectAuthWithCredentialPolicy(ctx, "codex", "", auth.CredentialPolicyCodexModelsV1, coreexecutor.Options{Headers: c.Request.Header.Clone()})
 	if err != nil || selected == nil {

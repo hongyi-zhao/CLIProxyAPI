@@ -2358,6 +2358,11 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 	if result.AuthID == "" {
 		return false
 	}
+	if live := m.CodexCatalog(); live != nil && !result.Success && isModelSupportResultError(result.Error) {
+		// The existing cooldown rotates this attempt. Reconcile the plan
+		// before the next selection instead of waiting for the periodic poll.
+		live.invalidate(result.AuthID)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

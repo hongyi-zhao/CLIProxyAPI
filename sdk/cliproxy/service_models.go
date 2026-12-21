@@ -171,6 +171,9 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 
 		models = coreauth.CodexModelsForPlan(a.Attributes["plan_type"],
 			registry.GetCodexProModels, registry.GetCodexPlusModels, registry.GetCodexTeamModels, registry.GetCodexFreeModels)
+		if catalog := s.coreManager.CodexCatalog(); catalog != nil && coreauth.CredentialPolicyAllows(coreauth.CredentialPolicyCodexModelsV1, a) {
+			models = catalog.Models(a, models)
+		}
 	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
 		models = registry.GetKimiModels()
 	case "xai":

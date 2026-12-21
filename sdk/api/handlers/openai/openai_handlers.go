@@ -63,6 +63,12 @@ func (h *OpenAIAPIHandler) Models() []map[string]any {
 // It returns a list of available AI models with their capabilities
 // and specifications in OpenAI-compatible format.
 func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
+	if h.BaseAPIHandler != nil {
+		if live := h.AuthManager.CodexCatalog(); live.HasAccounts() {
+			live.Refresh(c.Request.Context(), false)
+			c.Header("X-CPA-Codex-Catalog", "account")
+		}
+	}
 	if _, ok := c.Request.URL.Query()["client_version"]; ok {
 		clientVersion := c.Query("client_version")
 		catalog := h.codexClientModelsResponse(clientVersion)
