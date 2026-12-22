@@ -184,7 +184,9 @@ func AdvanceProxyPoolGeneration(publisher uint64, cfg *config.Config) {
 	// other runtime on each reload of this one. Detach under the fence lock and
 	// close idle sockets after unlocking so socket teardown never blocks RLockers.
 	toClose := proxyTransportCache.detachMatching(func(key proxyPoolKey) bool { return key.publisher == publisher })
+	idle := detachCodexIdleLocked(publisher, false)
 	proxyPoolFence.Unlock()
+	closeCodexIdle(idle)
 	for _, t := range toClose {
 		t.CloseIdleConnections()
 	}
@@ -201,14 +203,23 @@ func RetireProxyPoolPublisher(publisher uint64) {
 	proxyPoolFence.Lock()
 	delete(proxyPoolFence.current, publisher)
 	toClose := proxyTransportCache.detachMatching(func(key proxyPoolKey) bool { return key.publisher == publisher })
+	idle := detachCodexIdleLocked(publisher, false)
 	proxyPoolFence.Unlock()
+	closeCodexIdle(idle)
 	for _, t := range toClose {
 		t.CloseIdleConnections()
 	}
 }
 
 // ResetProxyTransports closes idle connections in cached explicit proxy transports.
-func ResetProxyTransports() { proxyTransportCache.Purge() }
+func ResetProxyTransports() {
+	proxyTransportCache.Purge()
+	proxyPoolFence.Lock()
+	codexIdleEpoch++
+	idle := detachCodexIdleLocked(0, true)
+	proxyPoolFence.Unlock()
+	closeCodexIdle(idle)
+}
 
 func pooledProxyTransport(proxyURL string, cfg *config.Config, auth *cliproxyauth.Auth) *http.Transport {
 	tr, pooled := pooledTransport(proxyPoolKindStandard, proxyURL, cfg, auth, func() (*http.Transport, error) {

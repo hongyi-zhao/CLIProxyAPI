@@ -25,10 +25,11 @@ import (
 )
 
 // utlsRoundTripper implements http.RoundTripper using a Chrome fingerprint for
-// providers that require browser-like TLS. The HTTP version follows ALPN. Each
-// request gets a dedicated connection that is closed with the response body.
+// providers that require browser-like TLS. The HTTP version follows ALPN.
+// Only eligible Codex requests may lease a previously idle HTTP/2 connection.
 type utlsRoundTripper struct {
 	dialer proxy.Dialer
+	codex  codexIdleKey
 }
 
 type closeConnectionBody struct {
@@ -106,9 +107,22 @@ func (t *utlsRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 	addr := net.JoinHostPort(hostname, port)
 
+	key, eligible := t.codex.forRequest(req, addr)
+	if eligible {
+		if cc := key.take(); cc != nil {
+			return key.roundTrip(req, cc)
+		}
+	}
 	tlsConn, err := t.createConnection(req.Context(), hostname, addr)
 	if err != nil {
 		return nil, err
+	}
+	if eligible && tlsConn.ConnectionState().NegotiatedProtocol == "h2" {
+		cc, errClientConn := (&http2.Transport{}).NewClientConn(tlsConn)
+		if errClientConn != nil {
+			return nil, fmt.Errorf("utls: initialize HTTP/2 connection: %w", errors.Join(errClientConn, tlsConn.Close()))
+		}
+		return key.roundTrip(req, cc)
 	}
 	return roundTripUtlsConnection(req, tlsConn)
 }
@@ -527,7 +541,9 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 		ctxRoundTripper, _ = ctx.Value("cliproxy.roundtripper").(http.RoundTripper)
 	}
 
-	var chromeRT http.RoundTripper = newUtlsRoundTripper(proxyURL)
+	chrome := newUtlsRoundTripper(proxyURL)
+	chrome.codex = codexIdleScope(cfg, auth, proxyURL)
+	var chromeRT http.RoundTripper = chrome
 	var anthropicRT http.RoundTripper = cachedClaudeCodeRoundTripper(proxyURL)
 	var standardTransport http.RoundTripper = http.DefaultTransport
 	var anthropicFn, fallbackFn func() http.RoundTripper
