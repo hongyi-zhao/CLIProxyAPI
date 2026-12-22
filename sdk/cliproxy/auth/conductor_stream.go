@@ -210,11 +210,7 @@ func readStreamBootstrap(ctx context.Context, ch <-chan cliproxyexecutor.StreamC
 	}
 }
 
-// shouldRecordCanceledUpstreamError reports whether an upstream error should
-// still be recorded when the request context was canceled while the executor
-// was returning: errors carrying RetryAfter, terminal TOS_VIOLATION responses,
-// and terminal revoked/invalid OAuth grant errors. Plain client cancellations
-// without these markers return false.
+// isCanceledTerminalGrantError recognizes a confirmed invalid grant.
 func isCanceledTerminalGrantError(err error) bool {
 	if err == nil || codex.IsRefreshPreSendError(err) {
 		return false
@@ -267,6 +263,12 @@ func shouldRecordCanceledUpstreamError(provider string, err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	// A Gemini zero-output failure is already visible in the translated SSE
+	// error event. Its typed 502 may arrive after the client cancels on that
+	// event. Keep the failure without treating a bare disconnect as one.
+	if statusCodeFromError(err) == http.StatusBadGateway && errorCodeFromError(err) == ErrorCodeTransientTransport {
+		return true
+	}
 	if retryAfterFromError(err) != nil {
 		return true
 	}
@@ -276,9 +278,8 @@ func shouldRecordCanceledUpstreamError(provider string, err error) bool {
 	return isConfirmedCanceledTerminalCredentialError(provider, err)
 }
 
-// recordCanceledUpstreamCooldown keeps an upstream-confirmed cooldown or
-// terminal credential error (RetryAfter, 403 TOS_VIOLATION, or 401/400
-// invalid_grant) when the request context was canceled while the executor was
+// recordCanceledUpstreamCooldown keeps an upstream-confirmed failure and
+// its original cooldown policy when the request was canceled while the executor was
 // returning, for example because the downstream connection was closed in
 // response to the same upstream error. Plain client cancellations are not
 // recorded.
