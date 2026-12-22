@@ -6,7 +6,9 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -162,8 +164,9 @@ func writeRequestInfoWithBodyWriter(
 	if _, errWrite := io.WriteString(w, "=== HEADERS ===\n"); errWrite != nil {
 		return errWrite
 	}
-	for key, values := range headers {
-		for _, value := range values {
+	// Both body sources must produce identical logs regardless of map order.
+	for _, key := range slices.Sorted(maps.Keys(headers)) {
+		for _, value := range headers[key] {
 			masked := util.MaskSensitiveHeaderValue(key, value)
 			if _, errWrite := io.WriteString(w, fmt.Sprintf("%s: %s\n", key, masked)); errWrite != nil {
 				return errWrite
