@@ -1,0 +1,25 @@
+name: Fork CI
+# The installer stages one immutable candidate. Promotion reuses this exact run.
+on:
+  push:
+    branches: ['ci/*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'hongyi-zhao/CLIProxyAPI' && !github.event.deleted && github.ref_name == format('ci/{0}', github.sha)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Run all Go tests and link the server
+        run: |
+          go test -count=1 ./...
+          go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/CLIProxyAPI" ./cmd/server
