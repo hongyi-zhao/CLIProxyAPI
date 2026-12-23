@@ -19,10 +19,12 @@ import (
 )
 
 const (
-	catalogTTL    = time.Minute
-	catalogGrace  = 5 * time.Minute
-	catalogRetry  = 15 * time.Second
-	catalogOrigin = "https://chatgpt.com/backend-api/"
+	catalogTTL   = time.Minute
+	catalogGrace = 5 * time.Minute
+	catalogRetry = 15 * time.Second
+	// Leave time to retry temporary catalog failures before the five-minute grace expires.
+	catalogExhaustedTTL = 3 * time.Minute
+	catalogOrigin       = "https://chatgpt.com/backend-api/"
 )
 
 type accountModel struct {
@@ -286,6 +288,30 @@ func (c *CodexCatalog) invalidate(id string) {
 	c.mu.Unlock()
 }
 
+func (prev accountCatalog) refreshDue(a *Auth, now time.Time, interactive bool) bool {
+	if prev.checked.IsZero() || now.Before(prev.checked) ||
+		(!prev.fetched.IsZero() && now.Sub(prev.fetched) >= catalogGrace) {
+		return true
+	}
+	ttl := catalogTTL
+	if prev.state != "live" {
+		ttl = catalogRetry
+	} else {
+		q := prev.quota.withHeaders(a)
+		// Keep the original reset deadline. A slow poll must never extend a block.
+		if !q.at.After(now) && q.until.After(prev.checked) {
+			if !now.Before(q.until) {
+				return true
+			}
+			ttl = catalogExhaustedTTL
+		}
+		if interactive {
+			ttl = catalogRetry
+		}
+	}
+	return now.Sub(prev.checked) >= ttl
+}
+
 func (c *CodexCatalog) Refresh(ctx context.Context, interactive bool) {
 	if c == nil || ctx == nil || ctx.Err() != nil {
 		return
@@ -303,11 +329,7 @@ func (c *CodexCatalog) Refresh(ctx context.Context, interactive bool) {
 			}
 			current[a.ID] = true
 			prev := c.entry(a)
-			ttl := catalogTTL
-			if interactive || prev.state != "live" || !c.quotaUntil(a, "", c.now()).IsZero() {
-				ttl = catalogRetry
-			}
-			if c.now().Sub(prev.checked) < ttl && (prev.fetched.IsZero() || c.now().Sub(prev.fetched) < catalogGrace) {
+			if !prev.refreshDue(a, c.now(), interactive) {
 				continue
 			}
 			slots <- struct{}{}

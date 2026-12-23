@@ -140,6 +140,16 @@ func codexHeaderQuota(q QuotaState) (codexQuotaObservation, bool) {
 	return l.observation(q.ObservedAt)
 }
 
+// Catalog scheduling and routing must agree on the most recent trustworthy observation.
+func (q codexQuotaObservation) withHeaders(a *Auth) codexQuotaObservation {
+	if a.Quota.ObservedAt.After(q.at) && len(a.Quota.Signals) > 0 {
+		if newer, known := codexHeaderQuota(a.Quota); known {
+			return newer
+		}
+	}
+	return q
+}
+
 func (c *CodexCatalog) quotaUntil(a *Auth, model string, now time.Time) time.Time {
 	if c == nil || a == nil || !strings.EqualFold(a.Provider, "codex") || !eligibleCodex(a) {
 		return time.Time{}
@@ -148,12 +158,7 @@ func (c *CodexCatalog) quotaUntil(a *Auth, model string, now time.Time) time.Tim
 	if strings.HasPrefix(strings.TrimPrefix(model, a.Prefix+"/"), "gpt-image-") {
 		return time.Time{}
 	}
-	q := c.entry(a).quota
-	if a.Quota.ObservedAt.After(q.at) && len(a.Quota.Signals) > 0 {
-		if newer, known := codexHeaderQuota(a.Quota); known {
-			q = newer
-		}
-	}
+	q := c.entry(a).quota.withHeaders(a)
 	if q.until.After(now) && !q.at.After(now) {
 		return q.until
 	}

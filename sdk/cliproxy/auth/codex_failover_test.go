@@ -232,6 +232,64 @@ func TestCodexQuotaPanelObservation(t *testing.T) {
 	call("quota-a")
 }
 
+func TestCodexCatalogExhaustionPolling(t *testing.T) {
+	m, _, c, limits := quotaTestPool(t, false)
+	a, _ := m.GetByID("quota-a")
+	b, _ := m.GetByID("quota-b")
+	start := c.entry(a).checked.Add(time.Minute)
+	now := start
+	c.now = func() time.Time { return now }
+	limits[a.ID] = `{"allowed":false,"primary_window":{"used_percent":100,"reset_after_seconds":7200}}`
+	c.invalidate(a.ID)
+	c.invalidate(b.ID)
+	c.Refresh(t.Context(), false)
+	limits[a.ID] = `{"allowed":true}`
+	now = start.Add(catalogTTL)
+	c.Refresh(t.Context(), false)
+	if !c.entry(a).checked.Equal(start) || !c.entry(b).checked.Equal(now) {
+		t.Fatal("only the exhausted account should wait longer")
+	}
+	if c.quotaUntil(a, "common", now).IsZero() || len(c.Models(a, nil)) == 0 {
+		t.Fatal("exhaustion must block text without expiring the model catalog")
+	}
+	now = start.Add(catalogExhaustedTTL)
+	c.Refresh(t.Context(), false)
+	if !c.quotaUntil(a, "common", now).IsZero() || !c.entry(a).checked.Equal(now) {
+		t.Fatal("missed early recovery")
+	}
+	now = now.Add(catalogTTL)
+	c.Refresh(t.Context(), false)
+	if !c.entry(a).checked.Equal(now) {
+		t.Fatal("did not resume the ordinary catalog cadence")
+	}
+}
+
+func TestCodexCatalogPollDeadlines(t *testing.T) {
+	start := time.Unix(1234567, 0)
+	a := &Auth{Provider: "codex"}
+	prev := accountCatalog{state: "live", checked: start, fetched: start,
+		quota: codexQuotaObservation{at: start, until: start.Add(2 * time.Hour)}}
+	early := start.Add(catalogRetry)
+	if prev.refreshDue(a, early, false) || !prev.refreshDue(a, early, true) {
+		t.Fatal("keep an explicit catalog refresh available without fast background polls")
+	}
+	a.Quota.ObserveResponseHeadersForProvider("codex", http.Header{
+		"X-Codex-Primary-Used-Percent": {"100"}, "X-Codex-Primary-Reset-After-Seconds": {"20"},
+	}, start.Add(time.Second))
+	reset := start.Add(21 * time.Second)
+	if prev.refreshDue(a, reset.Add(-1), false) || !prev.refreshDue(a, reset, false) {
+		t.Fatal("newer headers must bring the next poll forward to reset")
+	}
+	prev.quota = codexQuotaObservation{at: start.Add(2 * time.Second), until: start.Add(30 * time.Second)}
+	if prev.refreshDue(a, reset, false) || !prev.refreshDue(a, prev.quota.until, false) {
+		t.Fatal("a newer dashboard observation supersedes older headers")
+	}
+	prev.state = "stale"
+	if !prev.refreshDue(a, early, false) || !prev.refreshDue(a, start.Add(-1), false) {
+		t.Fatal("transient errors and clock rollback must not wait for a quota reset")
+	}
+}
+
 func TestCodexFallbackBeforeOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string
