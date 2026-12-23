@@ -349,7 +349,7 @@ func (h *Handler) GetCodexRecovery(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "credential not found"})
 		return
 	}
-	c.JSON(200, gin.H{"refresh": h.authManager.CodexCatalog().CodexRecovery(c.Request.Context(), a)})
+	c.JSON(200, h.authManager.CodexCatalog().RecoveryStatus(c.Request.Context(), a))
 }
 
 // GetAuthFileModels returns the models supported by a specific auth file

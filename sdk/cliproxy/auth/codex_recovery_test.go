@@ -194,6 +194,49 @@ func TestCodexRecoveryDashboardSignal(t *testing.T) {
 	}
 }
 
+func TestCodexRecoveryTimestampTracksOnlyConfirmedUsage(t *testing.T) {
+	m, _, c, _ := quotaTestPool(t, false)
+	a, _ := m.GetByID("quota-a")
+	now := time.Now()
+	c.now = func() time.Time { return now }
+	markExhausted(c, a.ID, 0)
+	last := now
+	reads := 0
+	c.get = func(_ context.Context, _ *Auth, _, _ string) ([]byte, int) {
+		reads++
+		switch reads {
+		case 1:
+			return nil, http.StatusServiceUnavailable
+		case 2:
+			return []byte(`{"rate_limit":{"allowed":false}}`), 200
+		default:
+			return []byte(`{"rate_limit":{"allowed":true}}`), 200
+		}
+	}
+	check := func(wantReads int, refresh bool) {
+		t.Helper()
+		s := c.RecoveryStatus(t.Context(), a)
+		if reads != wantReads || s.Refresh != refresh || s.UsageCheckedAt == nil ||
+			!s.UsageCheckedAt.Equal(last) || s.UsageCheckedAt.Location() != time.UTC {
+			t.Fatalf("reads=%d status=%+v want time=%v", reads, s, last)
+		}
+	}
+	now = now.Add(5 * time.Second)
+	check(0, false)
+	now = last.Add(codexPanelProbe)
+	check(1, false)
+	now = now.Add(time.Second)
+	check(1, false)
+	now = now.Add(catalogRetry)
+	last = now
+	check(2, false)
+	now = now.Add(5 * time.Second)
+	check(2, false)
+	now = last.Add(codexPanelProbe)
+	last = now
+	check(3, true)
+}
+
 func TestCodexRecoveryPreservesNewerDenial(t *testing.T) {
 	m, _, c, _ := quotaTestPool(t, false)
 	a, _ := m.GetByID("quota-a")

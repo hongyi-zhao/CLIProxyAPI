@@ -185,16 +185,35 @@ func (c *CodexCatalog) deferProbe(a *Auth, status int, h http.Header) {
 // CodexRecovery reports when a visible exhausted card should read full details.
 // A management hint never grants permissions, invokes a model or redeems a reset.
 func (c *CodexCatalog) CodexRecovery(ctx context.Context, a *Auth) bool {
+	return c.RecoveryStatus(ctx, a).Refresh
+}
+
+// CodexRecoveryStatus keeps the refresh hint and its upstream evidence together.
+// A cache hit, unsuccessful probe or local polling tick must not advance the time.
+type CodexRecoveryStatus struct {
+	Refresh        bool       `json:"refresh"`
+	UsageCheckedAt *time.Time `json:"usage_checked_at,omitempty"`
+}
+
+// RecoveryStatus shares the routing probe and reads the resulting observation once.
+func (c *CodexCatalog) RecoveryStatus(ctx context.Context, a *Auth) CodexRecoveryStatus {
 	if c == nil || a == nil || !eligibleCodex(a) || ctx == nil || ctx.Err() != nil {
-		return false
+		return CodexRecoveryStatus{}
 	}
 	if probe := c.startRecovery(a, codexPanelProbe); probe != nil {
 		select {
 		case <-ctx.Done():
-			return false
+			return CodexRecoveryStatus{}
 		case <-probe.done:
 		}
 	}
 	q := c.entry(a).quota.withHeaders(a)
-	return !q.at.IsZero() && (!q.until.After(c.now()) || q.supplement)
+	if q.at.IsZero() {
+		return CodexRecoveryStatus{}
+	}
+	at := q.at.UTC()
+	return CodexRecoveryStatus{
+		Refresh:        !q.until.After(c.now()) || q.supplement,
+		UsageCheckedAt: &at,
+	}
 }
