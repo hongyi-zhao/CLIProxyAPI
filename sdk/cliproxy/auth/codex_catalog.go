@@ -293,23 +293,20 @@ func (prev accountCatalog) refreshDue(a *Auth, now time.Time, interactive bool) 
 		(!prev.fetched.IsZero() && now.Sub(prev.fetched) >= catalogGrace) {
 		return true
 	}
-	ttl := catalogTTL
 	if prev.state != "live" {
-		ttl = catalogRetry
-	} else {
-		q := prev.quota.withHeaders(a)
-		// Keep the original reset deadline. A slow poll must never extend a block.
-		if !q.at.After(now) && q.until.After(prev.checked) {
-			if !now.Before(q.until) {
-				return true
-			}
-			ttl = catalogExhaustedTTL
-		}
-		if interactive {
-			ttl = catalogRetry
-		}
+		return now.Sub(prev.checked) >= catalogRetry
 	}
-	return now.Sub(prev.checked) >= ttl
+	q := prev.quota.withHeaders(a)
+	// Codex asks for the model list even on ordinary turns. Those reads
+	// must not replay a blocked account's usage query. Direct management
+	// checks can still lift the block immediately via ObserveUsage.
+	if !q.at.After(now) && q.until.After(prev.checked) {
+		return !now.Before(q.until) || now.Sub(prev.checked) >= catalogExhaustedTTL
+	}
+	if interactive {
+		return now.Sub(prev.checked) >= catalogRetry
+	}
+	return now.Sub(prev.checked) >= catalogTTL
 }
 
 func (c *CodexCatalog) Refresh(ctx context.Context, interactive bool) {

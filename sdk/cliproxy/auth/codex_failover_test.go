@@ -252,6 +252,11 @@ func TestCodexCatalogExhaustionPolling(t *testing.T) {
 	if c.quotaUntil(a, "common", now).IsZero() || len(c.Models(a, nil)) == 0 {
 		t.Fatal("exhaustion must block text without expiring the model catalog")
 	}
+	now = now.Add(catalogRetry)
+	c.Refresh(t.Context(), true)
+	if !c.entry(a).checked.Equal(start) || !c.entry(b).checked.Equal(now) {
+		t.Fatal("client model listing must only accelerate live accounts with quota")
+	}
 	now = start.Add(catalogExhaustedTTL)
 	c.Refresh(t.Context(), false)
 	if !c.quotaUntil(a, "common", now).IsZero() || !c.entry(a).checked.Equal(now) {
@@ -270,8 +275,13 @@ func TestCodexCatalogPollDeadlines(t *testing.T) {
 	prev := accountCatalog{state: "live", checked: start, fetched: start,
 		quota: codexQuotaObservation{at: start, until: start.Add(2 * time.Hour)}}
 	early := start.Add(catalogRetry)
-	if prev.refreshDue(a, early, false) || !prev.refreshDue(a, early, true) {
-		t.Fatal("keep an explicit catalog refresh available without fast background polls")
+	if prev.refreshDue(a, early, false) || prev.refreshDue(a, early, true) {
+		t.Fatal("model listing must observe the same exhaustion deadline as the background poll")
+	}
+	recovered := prev
+	recovered.quota = codexQuotaObservation{at: early}
+	if !recovered.refreshDue(a, early, true) || recovered.refreshDue(a, early, false) {
+		t.Fatal("a fresh usage observation should immediately restore interactive model reads")
 	}
 	a.Quota.ObserveResponseHeadersForProvider("codex", http.Header{
 		"X-Codex-Primary-Used-Percent": {"100"}, "X-Codex-Primary-Reset-After-Seconds": {"20"},
