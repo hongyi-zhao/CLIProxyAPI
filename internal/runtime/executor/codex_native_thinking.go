@@ -17,7 +17,7 @@ func applyCodexRequestThinkingDoc(ctx context.Context, auth *cliproxyauth.Auth, 
 	if codexKeepsClientThinking(ctx, auth, opts.SourceFormat, req, opts) {
 		return nil, items, nil
 	}
-	return helps.ApplyCodexRequestThinkingDocWithItems(doc, items, req, opts, to, backend, updatesChanged)
+	return helps.ApplyCodexRequestThinkingDocWithItemsContext(ctx, doc, items, req, opts, to, backend, updatesChanged)
 }
 
 // codexKeepsClientThinking reports whether a request keeps the reasoning settings and
