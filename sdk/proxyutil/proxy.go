@@ -74,6 +74,10 @@ func Parse(raw string) (Setting, error) {
 	}
 }
 
+// DirectLogin is an explicit, administrator-selected login route. It is not
+// a request-level override and must never be used as a failure fallback.
+const DirectLogin = "direct"
+
 // ValidRequestProxy reports whether raw is a concrete execution proxy override.
 // The host must be present, and an explicit port must be in the range 1-65535.
 func ValidRequestProxy(raw string) bool {

@@ -63,7 +63,7 @@ func (m *Manager) Login(ctx context.Context, provider string, cfg *config.Config
 		loginProxyURL = strings.TrimSpace(opts.ProxyURL)
 	}
 	if loginProxyURL != "" {
-		if !proxyutil.ValidRequestProxy(loginProxyURL) {
+		if loginProxyURL != proxyutil.DirectLogin && !proxyutil.ValidRequestProxy(loginProxyURL) {
 			return nil, "", fmt.Errorf("cliproxy auth: invalid login proxy URL %q", proxyutil.Redact(loginProxyURL))
 		}
 		cfg = configWithLoginProxy(cfg, loginProxyURL)

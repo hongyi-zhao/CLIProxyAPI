@@ -113,10 +113,24 @@ func TestManagerLoginWithoutProxyLeavesRecordUntouched(t *testing.T) {
 	}
 }
 
+func TestManagerLoginDirectBypassesOnlyThisLogin(t *testing.T) {
+	authenticator := &proxyCapturingAuthenticator{provider: "demo", record: &coreauth.Auth{ID: "x.json", Provider: "demo", Metadata: map[string]any{"type": "demo"}}}
+	cfg := &config.Config{AuthDir: t.TempDir(), SDKConfig: config.SDKConfig{ProxyURL: "http://global.example:8080"}}
+	store := NewFileTokenStore()
+	store.SetBaseDir(cfg.AuthDir)
+	record, _, err := NewManager(store, authenticator).Login(context.Background(), "demo", cfg, &LoginOptions{ProxyURL: "direct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if authenticator.seenCfg.ProxyURL != "direct" || cfg.ProxyURL != "http://global.example:8080" || record.ProxyURL != "direct" {
+		t.Fatal("direct login must be scoped and persisted")
+	}
+}
+
 func TestManagerLoginRejectsInvalidProxy(t *testing.T) {
 	authenticator := &proxyCapturingAuthenticator{provider: "demo", record: &coreauth.Auth{ID: "x.json", Provider: "demo"}}
 	mgr := NewManager(NewFileTokenStore(), authenticator)
-	for _, bad := range []string{"ftp://127.0.0.1:21", "direct", "not a url", "http://127.0.0.1:99999"} {
+	for _, bad := range []string{"ftp://127.0.0.1:21", "direct://", "none", "not a url", "http://127.0.0.1:99999"} {
 		if _, _, err := mgr.Login(context.Background(), "demo", &config.Config{AuthDir: t.TempDir()}, &LoginOptions{ProxyURL: bad}); err == nil {
 			t.Fatalf("proxy %q: expected error", bad)
 		}

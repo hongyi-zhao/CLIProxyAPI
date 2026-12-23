@@ -282,6 +282,9 @@ func TestStartOAuthV8RejectsInvalidOrQueryProxyURL(t *testing.T) {
 	router.GET("/v8/management/oauth/auth-url", h.StartOAuthV8)
 	router.POST("/v8/management/oauth/auth-url", h.StartOAuthV8)
 
+	if got, err := validateOAuthSessionProxyURL(" direct "); err != nil || got != "direct" {
+		t.Fatalf("explicit direct login: got %q, err %v", got, err)
+	}
 	invalidProxies := []string{
 		"://bad-url",
 		"not-a-url",
@@ -291,7 +294,7 @@ func TestStartOAuthV8RejectsInvalidOrQueryProxyURL(t *testing.T) {
 		"http://127.0.0.1:0",
 		"http://127.0.0.1:",
 		"socks5://127.0.0.1",
-		"direct",
+		"direct://",
 		"none",
 	}
 	for _, badProxy := range invalidProxies {

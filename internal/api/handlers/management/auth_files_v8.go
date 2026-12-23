@@ -91,6 +91,9 @@ func validateOAuthSessionProxyURL(raw string) (string, error) {
 	if trimmed == "" {
 		return "", nil
 	}
+	if trimmed == proxyutil.DirectLogin {
+		return trimmed, nil
+	}
 	if !proxyutil.ValidRequestProxy(trimmed) {
 		return "", fmt.Errorf("invalid proxy_url")
 	}
