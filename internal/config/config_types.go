@@ -871,6 +871,8 @@ func NormalizeRoutingStrategy(strategy string) (string, bool) {
 
 // RoutingConfig configures how credentials are selected for requests.
 type RoutingConfig struct {
+	Preference *RoutingPreference `yaml:"preference,omitempty" json:"preference,omitempty"`
+
 	// Strategy selects the credential selection strategy.
 	// Supported values: "round-robin" (default), "weighted-round-robin", "fill-first".
 	Strategy string `yaml:"strategy,omitempty" json:"strategy,omitempty"`

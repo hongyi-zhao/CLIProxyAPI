@@ -14,6 +14,8 @@ import (
 // Never withdraw a model from the registry just because its quota is spent.
 type codexQuotaObservation struct {
 	at, until  time.Time
+	reset      time.Time
+	remaining  float64
 	supplement bool
 }
 
@@ -104,6 +106,16 @@ type codexUsageLimit struct {
 	Secondary codexUsageWindow `json:"secondary_window"`
 }
 
+func (w codexUsageWindow) resetTime(at time.Time) time.Time {
+	switch {
+	case w.ResetAt > 0 && w.ResetAt <= 253402300799:
+		return time.Unix(w.ResetAt, 0)
+	case w.ResetAfter > 0 && w.ResetAfter <= 7*86400:
+		return at.Add(time.Duration(w.ResetAfter) * time.Second)
+	}
+	return time.Time{}
+}
+
 func (l *codexUsageLimit) observation(at time.Time) (codexQuotaObservation, bool) {
 	if l == nil || at.IsZero() {
 		return codexQuotaObservation{}, false
@@ -112,18 +124,22 @@ func (l *codexUsageLimit) observation(at time.Time) (codexQuotaObservation, bool
 	full := false
 	unknownReset := false
 	for _, w := range []codexUsageWindow{l.Primary, l.Secondary} {
+		reset := w.resetTime(at)
+		// Ranking evidence never grants permission or changes the cooldown.
+		if w.Used != nil && *w.Used >= 0 && *w.Used <= 100 && reset.After(at) {
+			if q.reset.IsZero() || 100-*w.Used < q.remaining {
+				q.remaining = 100 - *w.Used
+			}
+			if q.reset.IsZero() || reset.Before(q.reset) {
+				q.reset = reset
+			}
+		}
 		if w.Used == nil || *w.Used != 100 {
 			continue
 		}
 		full = true
 		// A relative reset is relative to the observation, never to each pick.
-		var reset time.Time
-		switch {
-		case w.ResetAt > 0 && w.ResetAt <= 253402300799:
-			reset = time.Unix(w.ResetAt, 0)
-		case w.ResetAfter > 0 && w.ResetAfter <= 7*86400:
-			reset = at.Add(time.Duration(w.ResetAfter) * time.Second)
-		default:
+		if reset.IsZero() {
 			unknownReset = true
 		}
 		if reset.After(q.until) {
@@ -133,7 +149,8 @@ func (l *codexUsageLimit) observation(at time.Time) (codexQuotaObservation, bool
 	// An explicit permission can cover a rounded 100% or available credits.
 	denied := l.Allowed != nil && !*l.Allowed || l.Reached != nil && *l.Reached
 	if !denied && (l.Allowed != nil || l.Reached != nil) {
-		return codexQuotaObservation{at: at}, true
+		q.until = time.Time{}
+		return q, true
 	}
 	if !denied && !full {
 		// A partial header set must not clear a known weekly exhaustion.

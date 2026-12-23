@@ -2574,6 +2574,10 @@ func (m *Manager) useSchedulerFastPath() bool {
 	if m == nil || m.scheduler == nil {
 		return false
 	}
+	// Policy ranking needs fresh per-account data, including the request model.
+	if cfg := m.runtimeConfigSnapshot(); cfg != nil && cfg.Routing.Preference.Active() {
+		return false
+	}
 	return isBuiltInSelector(m.Selector())
 }
 
@@ -2885,6 +2889,7 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 		}
 		transientAuthIDs := m.transientlyUnavailableSessionAffinityAuthIDs(ctx, selector, affinitySnapshots, model, opts, now)
 		selectorCtx := selectorContextForAvailableAuths(ctx, selector, model)
+		selectorCtx = m.withRoutingPreference(selectorCtx, model)
 		selectorCtx = withSessionAffinityTransientAuthIDs(selectorCtx, transientAuthIDs)
 		if sessionBindingAdvisor != nil {
 			selectorCtx = withSessionBindingAdvisor(selectorCtx, sessionBindingAdvisor)
@@ -3472,6 +3477,7 @@ func (m *Manager) pickMixedWithRecovery(ctx context.Context, providers []string,
 		}
 		transientAuthIDs := m.transientlyUnavailableSessionAffinityAuthIDs(ctx, selector, affinitySnapshots, model, opts, now)
 		selectorCtx := selectorContextForAvailableAuths(ctx, selector, model)
+		selectorCtx = m.withRoutingPreference(selectorCtx, model)
 		selectorCtx = withSessionAffinityTransientAuthIDs(selectorCtx, transientAuthIDs)
 		if sessionBindingAdvisor != nil {
 			selectorCtx = withSessionBindingAdvisor(selectorCtx, sessionBindingAdvisor)

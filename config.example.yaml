@@ -198,6 +198,22 @@ access:
 
 # Routing strategy for selecting credentials when multiple match.
 routing:
+  # Optional preference for new selections in the same eligible priority tier.
+  # Existing sessions stay bound. Missing data or a failed preference falls back
+  # to the strategy below. In ordered mode, lower orders win, then stable ID.
+  # Use the opaque indices from GET /v8/management/routing/preference-hints.
+  # preference:
+  #   mode: "off" # preferred, ordered, balanced, earliest-reset, earliest-expiry, free-first, lowest-cost
+  #   preferred: "0123456789abcdef"
+  #   accounts:
+  #     "0123456789abcdef":
+  #       order: 1
+  #       cost: 0.2 # relative marginal cost in consistent units
+  #       free: false
+  #       expires-at: "2030-02-01T00:00:00Z" # subscription end, never token expiry
+  #       remaining: 70 # percent, valid only until reset-at
+  #       reset-at: "2030-01-01T00:00:00Z"
+  # Fresh Codex plan and window data take precedence over manual fallback values.
   strategy: "round-robin" # round-robin (default), weighted-round-robin, fill-first
   # weighted-round-robin uses each credential's integer weight (default 1, maximum 1,000,000).
   # Non-positive weights exclude the credential while this strategy is active.

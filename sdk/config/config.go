@@ -15,6 +15,8 @@ type CloakConfig = internalconfig.CloakConfig
 type SDKConfig = internalconfig.SDKConfig
 
 type Config = internalconfig.Config
+type RoutingPreference = internalconfig.RoutingPreference
+type RoutingProfile = internalconfig.RoutingProfile
 type AntigravityConfig = internalconfig.AntigravityConfig
 
 const (
