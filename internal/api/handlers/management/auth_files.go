@@ -335,6 +335,23 @@ func (h *Handler) lookupAuthFile(name string, authIndex string) (*coreauth.Auth,
 	return nil, false
 }
 
+// GetCodexRecovery shares the gateway's usage check, without loading the
+// model list, subscription or grant details for every visible card.
+func (h *Handler) GetCodexRecovery(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	index := strings.TrimSpace(c.Query("auth_index"))
+	if index == "" {
+		c.JSON(400, gin.H{"error": "auth_index is required"})
+		return
+	}
+	a, ok := h.lookupAuthFile("", index)
+	if !ok || !strings.EqualFold(a.Provider, "codex") {
+		c.JSON(404, gin.H{"error": "credential not found"})
+		return
+	}
+	c.JSON(200, gin.H{"refresh": h.authManager.CodexCatalog().CodexRecovery(c.Request.Context(), a)})
+}
+
 // GetAuthFileModels returns the models supported by a specific auth file
 func (h *Handler) GetAuthFileModels(c *gin.Context) {
 	name := c.Query("name")
@@ -721,6 +738,9 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 	entry["failed"] = auth.Failed
 	entry["recent_requests"] = auth.RecentRequestsSnapshot(time.Now())
 	entry["quota"] = quotaObservationPayloadForProvider(auth.Provider, auth.Quota)
+	if quota.v8 && strings.EqualFold(auth.Provider, "codex") && h != nil && h.authManager.CodexCatalog() != nil {
+		entry["codex_recovery_check"] = true
+	}
 	if modelQuotas := modelQuotaObservationPayload(auth.Provider, auth.ModelStates); len(modelQuotas) > 0 {
 		entry["model_quotas"] = modelQuotas
 	}
