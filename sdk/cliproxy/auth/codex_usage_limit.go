@@ -13,12 +13,41 @@ import (
 // The usage endpoint describes entitlement and temporary availability separately.
 // Never withdraw a model from the registry just because its quota is spent.
 type codexQuotaObservation struct {
-	at, until time.Time
+	at, until  time.Time
+	supplement bool
 }
 
 type codexUsageResponse struct {
-	Type  string           `json:"plan_type"`
-	Limit *codexUsageLimit `json:"rate_limit"`
+	Type    string           `json:"plan_type"`
+	Limit   *codexUsageLimit `json:"rate_limit"`
+	Credits json.RawMessage  `json:"credits"`
+	Grants  json.RawMessage  `json:"rate_limit_reset_credits"`
+}
+
+func (usage codexUsageResponse) observation(at time.Time) (codexQuotaObservation, bool) {
+	q, ok := usage.Limit.observation(at)
+	if !ok || q.until.IsZero() {
+		return q, ok
+	}
+	// Optional balances are dashboard hints, not routing permissions. Do not
+	// lose the plan and rate limits on an unexpected credits payload.
+	var credits struct {
+		Has       bool            `json:"has_credits"`
+		Unlimited bool            `json:"unlimited"`
+		Balance   json.RawMessage `json:"balance"`
+	}
+	var grants struct {
+		Available  int `json:"available_count"`
+		Applicable int `json:"applicable_available_count"`
+	}
+	if len(usage.Credits) != 0 && json.Unmarshal(usage.Credits, &credits) == nil {
+		balance, _ := strconv.ParseFloat(strings.Trim(string(credits.Balance), "\""), 64)
+		q.supplement = credits.Has || credits.Unlimited || balance > 0
+	}
+	if len(usage.Grants) != 0 && json.Unmarshal(usage.Grants, &grants) == nil {
+		q.supplement = q.supplement || grants.Available > 0 || grants.Applicable > 0
+	}
+	return q, ok
 }
 
 // ObserveUsage reuses a management poll for this exact credential. An arbitrary
@@ -42,10 +71,14 @@ func (c *CodexCatalog) ObserveUsage(a *Auth, resp *http.Response, data []byte, s
 	if json.Unmarshal(data, &usage) != nil {
 		return
 	}
-	q, known := usage.Limit.observation(started)
+	q, known := usage.observation(started)
 	if !known {
 		return
 	}
+	c.storeUsage(a, q)
+}
+
+func (c *CodexCatalog) storeUsage(a *Auth, q codexQuotaObservation) {
 	identity := accountKey(a)
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -46,6 +46,7 @@ type accountCatalog struct {
 	plan, state      string
 	models           []accountModel
 	quota            codexQuotaObservation
+	probeAfter       time.Time
 }
 
 func accountKey(a *Auth) [32]byte {
@@ -65,14 +66,17 @@ func eligibleCodex(a *Auth) bool {
 // CodexCatalog stores immutable per-credential snapshots. Only the intersection
 // of the server catalog and the current account plan authorizes a text model.
 type CodexCatalog struct {
-	manager *Manager
-	publish func(context.Context, *Auth)
-	now     func() time.Time
-	get     func(context.Context, *Auth, string, string) ([]byte, int)
-	mu      sync.RWMutex
-	entries map[string]accountCatalog
-	version string
-	flight  singleflight.Group
+	manager    *Manager
+	publish    func(context.Context, *Auth)
+	now        func() time.Time
+	get        func(context.Context, *Auth, string, string) ([]byte, int)
+	mu         sync.RWMutex
+	entries    map[string]accountCatalog
+	version    string
+	flight     singleflight.Group
+	lifetime   context.Context
+	probes     map[[32]byte]*codexRecovery
+	probeSlots chan struct{}
 }
 
 func (m *Manager) CodexCatalog() *CodexCatalog {
@@ -83,7 +87,7 @@ func (m *Manager) CodexCatalog() *CodexCatalog {
 }
 
 func (m *Manager) StartCodexCatalog(ctx context.Context, publish func(context.Context, *Auth)) {
-	c := &CodexCatalog{manager: m, publish: publish, now: time.Now, entries: make(map[string]accountCatalog), version: "0.179.0"}
+	c := &CodexCatalog{manager: m, publish: publish, now: time.Now, entries: make(map[string]accountCatalog), version: "0.179.0", lifetime: ctx}
 	c.get = c.request
 	if !m.codexCatalog.CompareAndSwap(nil, c) {
 		return
@@ -121,6 +125,9 @@ func (c *CodexCatalog) request(ctx context.Context, a *Auth, path, version strin
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if path == "wham/usage" {
+			c.deferProbe(a, resp.StatusCode, resp.Header)
+		}
 		return nil, resp.StatusCode
 	}
 	const limit = 32 << 20
@@ -183,7 +190,7 @@ func (c *CodexCatalog) load(ctx context.Context, a *Auth, previous accountCatalo
 	var plan codexUsageResponse
 	if us == 200 && json.Unmarshal(usage, &plan) == nil {
 		next.plan = strings.TrimSpace(strings.ToLower(plan.Type))
-		if q, known := plan.Limit.observation(started); known {
+		if q, known := plan.observation(started); known {
 			next.quota = q
 		}
 	}
@@ -339,8 +346,11 @@ func (c *CodexCatalog) Refresh(ctx context.Context, interactive bool) {
 				}
 				c.mu.Lock()
 				// A dashboard poll may have completed while either catalog request was pending.
-				if current := c.entries[a.ID]; current.identity == next.identity && current.quota.at.After(next.quota.at) {
-					next.quota = current.quota
+				if current := c.entries[a.ID]; current.identity == next.identity {
+					next.probeAfter = current.probeAfter
+					if current.quota.at.After(next.quota.at) {
+						next.quota = current.quota
+					}
 				}
 				c.entries[a.ID] = next
 				c.mu.Unlock()

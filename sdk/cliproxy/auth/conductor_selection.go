@@ -3279,6 +3279,10 @@ func (m *Manager) HasAlternativeTargetForModel(ctx context.Context, providers []
 }
 
 func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, model string, opts cliproxyexecutor.Options, tried map[string]struct{}) (*Auth, ProviderExecutor, string, error) {
+	return m.pickMixedWithRecovery(ctx, providers, model, opts, tried, true)
+}
+
+func (m *Manager) pickMixedWithRecovery(ctx context.Context, providers []string, model string, opts cliproxyexecutor.Options, tried map[string]struct{}, checkRecovery bool) (*Auth, ProviderExecutor, string, error) {
 	if m.HomeEnabled() {
 		clearSchedulerSelectionID(opts.Metadata)
 		return m.pickNextViaHome(ctx, model, opts, tried)
@@ -3393,6 +3397,18 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 	)
 	if len(candidates) > 0 {
 		available, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, "mixed", model, now, schedulerAcross, opts.Headers)
+		// Candidates already respect model permissions, pins and attempted IDs.
+		// Never wait under the manager lock or slow down a usable alternative.
+		if checkRecovery && ctx != nil && ctx.Err() == nil && providersIncludeCodex(providers) && !isCountTokensOperationMetadata(opts.Metadata) {
+			wait := m.codexRecoveryForCandidates(ctx, candidates, model, now, opts.Headers, errAvailable != nil)
+			if len(wait) != 0 {
+				m.mu.RUnlock()
+				if err := waitForCodexRecovery(ctx, wait); err != nil {
+					return nil, nil, "", err
+				}
+				return m.pickMixedWithRecovery(ctx, providers, model, opts, tried, false)
+			}
+		}
 		if errAvailable != nil && !canInspectUnavailableAffinity {
 			m.mu.RUnlock()
 			m.warnLogAuthUnavailable(ctx, providers, model, opts, tried, errAvailable)
