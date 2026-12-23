@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpfetch"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
@@ -127,7 +128,7 @@ func runAntigravityVersionUpdater(ctx context.Context, cancel context.CancelFunc
 
 	log.Infof("periodic antigravity version refresh started (interval=%s)", antigravityVersionCacheTTL/2)
 
-	refreshAntigravityVersion(ctx)
+	refreshAntigravityVersion(httpfetch.WithStartupProxyRetry(ctx))
 
 	for {
 		select {
@@ -394,7 +395,7 @@ func fetchAntigravityHubLatestManifestVersion(ctx context.Context, client *http.
 	httpReq.Header.Set("User-Agent", "electron-builder")
 	httpReq.Header.Set("Cache-Control", "no-cache")
 
-	resp, errDo := client.Do(httpReq)
+	resp, errDo := httpfetch.DoMetadataGET(client, httpReq)
 	if errDo != nil {
 		return "", fmt.Errorf("fetch antigravity Hub updater manifest: %w", errDo)
 	}

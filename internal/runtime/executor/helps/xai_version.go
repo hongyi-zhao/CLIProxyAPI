@@ -13,6 +13,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpfetch"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -52,7 +53,7 @@ func GetXAIClientVersion() string {
 
 // StartXAIVersionUpdater starts a background goroutine that periodically refreshes the Grok CLI version from npm.
 // A later call cancels the previous goroutine and binds the new service context and proxy URL.
-// It executes a single fetch on startup and then polls every 3 hours without multiple retries on failure.
+// Only the initial fetch retries a refused local proxy. Later polls run every 3 hours.
 func StartXAIVersionUpdater(ctx context.Context, proxyURL string) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -71,7 +72,7 @@ func StartXAIVersionUpdater(ctx context.Context, proxyURL string) {
 }
 
 func runXAIVersionUpdater(ctx context.Context) {
-	refreshXAIClientVersion(ctx)
+	refreshXAIClientVersion(httpfetch.WithStartupProxyRetry(ctx))
 
 	ticker := time.NewTicker(XAIVersionRefreshInterval)
 	defer ticker.Stop()
@@ -92,6 +93,9 @@ func refreshXAIClientVersion(ctx context.Context) {
 	defer notifyXAIVersionRefreshed()
 
 	version, errFetch := FetchXAINPMLatestVersion(ctx, nil)
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
 	if errFetch != nil {
 		log.WithError(errFetch).Warn("failed to fetch latest Grok CLI version from npm, keeping fallback/cached version")
 		return
@@ -116,25 +120,28 @@ func FetchXAINPMLatestVersion(ctx context.Context, client *http.Client) (string,
 		ctx = context.Background()
 	}
 
-	fetchCtx, cancel := context.WithTimeout(ctx, XAIVersionFetchTimeout)
-	defer cancel()
+	if client == nil {
+		// The built-in client already bounds each attempt. Keep startup
+		// backoff outside that timeout, respecting the caller's context.
+		client = xaiVersionHTTPClient()
+	} else {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, XAIVersionFetchTimeout)
+		defer cancel()
+	}
 
 	xaiClientVersionMu.RLock()
 	registryURL := xaiNPMRegistryURL
 	xaiClientVersionMu.RUnlock()
 
-	req, errReq := http.NewRequestWithContext(fetchCtx, http.MethodGet, registryURL, nil)
+	req, errReq := http.NewRequestWithContext(ctx, http.MethodGet, registryURL, nil)
 	if errReq != nil {
 		return "", fmt.Errorf("create npm registry request: %w", errReq)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "CLIProxyAPI")
 
-	if client == nil {
-		client = xaiVersionHTTPClient()
-	}
-
-	resp, errDo := client.Do(req)
+	resp, errDo := httpfetch.DoMetadataGET(client, req)
 	if errDo != nil {
 		return "", fmt.Errorf("npm registry request failed: %w", errDo)
 	}

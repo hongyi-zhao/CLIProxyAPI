@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpfetch"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 )
@@ -110,7 +111,7 @@ func (u *catalogUpdater) configureWithProxy(ctx context.Context, source, proxyUR
 		fetchCtx = withCatalogProxyURL(refreshCtx, proxyKey)
 	}
 	go func() {
-		u.refresh(fetchCtx, source, generation)
+		u.refresh(httpfetch.WithStartupProxyRetry(fetchCtx), source, generation)
 		if source == embeddedCatalogSource {
 			return
 		}
@@ -311,14 +312,13 @@ func readCatalogSource(ctx context.Context, source string) ([]byte, error) {
 		if closeTransport != nil {
 			defer closeTransport()
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, currentCatalogFetchTimeout())
-		defer cancel()
+		client.Timeout = currentCatalogFetchTimeout()
 
-		req, errRequest := http.NewRequestWithContext(attemptCtx, http.MethodGet, source, nil)
+		req, errRequest := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 		if errRequest != nil {
 			return nil, errRequest
 		}
-		resp, errDo := client.Do(req)
+		resp, errDo := httpfetch.DoMetadataGET(client, req)
 		if errDo != nil {
 			return nil, errDo
 		}
