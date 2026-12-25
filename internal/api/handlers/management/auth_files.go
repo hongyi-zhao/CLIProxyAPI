@@ -352,17 +352,26 @@ func (h *Handler) GetCodexRecovery(c *gin.Context) {
 	c.JSON(200, h.authManager.CodexCatalog().RecoveryStatus(c.Request.Context(), a))
 }
 
-// GetAuthFileModels returns the models supported by a specific auth file
+// GetAuthFileModels returns the models registered for one credential, selected by
+// name or by auth_index. Configured API keys have no file and use auth_index.
 func (h *Handler) GetAuthFileModels(c *gin.Context) {
 	name := c.Query("name")
-	if name == "" {
-		c.JSON(400, gin.H{"error": "name is required"})
+	authIndex := strings.TrimSpace(c.Query("auth_index"))
+	if name == "" && authIndex == "" {
+		c.JSON(400, gin.H{"error": "name or auth_index is required"})
 		return
 	}
 
 	// Try to find auth ID via authManager
 	var authID string
-	if h.authManager != nil {
+	if authIndex != "" {
+		auth, ok := h.lookupAuthFile(name, authIndex)
+		if !ok {
+			c.JSON(404, gin.H{"error": "credential not found"})
+			return
+		}
+		authID = auth.ID
+	} else if h.authManager != nil {
 		auths := h.authManager.List()
 		for _, auth := range auths {
 			if auth.FileName == name || auth.ID == name {
