@@ -258,6 +258,23 @@ func (c *ClaudeCatalog) Refresh(ctx context.Context, interactive bool) {
 	})
 }
 
+// Unavailable reports that an upstream which may serve this Claude model has not
+// yet returned a list, so the model cannot be declared unknown.
+func (c *ClaudeCatalog) Unavailable(model string) bool {
+	if c == nil || !strings.HasPrefix(model[strings.LastIndex(model, "/")+1:], "claude-") {
+		return false
+	}
+	for _, a := range c.manager.List() {
+		if !eligibleClaudeCatalog(a) {
+			continue
+		}
+		if state := c.entry(a).state; state == "" || state == "unavailable" {
+			return true
+		}
+	}
+	return false
+}
+
 // Models returns the upstream's list for a. The second result is false when the
 // catalog does not govern this credential. Built-in metadata only fills fields
 // the upstream omits; it never adds a model.

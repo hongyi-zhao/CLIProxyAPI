@@ -333,6 +333,9 @@ func (h *BaseAPIHandler) providersForExecution(modelName, originalRequestedModel
 		h.AuthManager.ClaudeCatalog().Refresh(requestContexts[0], true)
 		h.AuthManager.EnsureLazyAntigravityCatalog(requestContexts[0], modelName)
 		providers, model, errMsg = h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
+		if errMsg != nil && h.AuthManager.ClaudeCatalog().Unavailable(modelName) {
+			return nil, "", &interfaces.ErrorMessage{StatusCode: http.StatusServiceUnavailable, Error: errors.New("Claude upstream model list temporarily unavailable"), Addon: http.Header{"Retry-After": {"15"}}}
+		}
 		if errMsg != nil && live.Unavailable() {
 			return nil, "", &interfaces.ErrorMessage{StatusCode: http.StatusServiceUnavailable, Error: errors.New("Codex account catalogs temporarily unavailable"), Addon: http.Header{"Retry-After": {"15"}}}
 		}
