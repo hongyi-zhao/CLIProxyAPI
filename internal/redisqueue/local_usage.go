@@ -16,7 +16,7 @@ import (
 
 // Local opt-in accounting, independent of the destructive management queue.
 // No payloads, URLs, access keys, identities, raw headers or error bodies.
-var localModel = regexp.MustCompile(`^(gpt-|o[1-9])[a-zA-Z0-9.-]{1,70}$`)
+var localModel = regexp.MustCompile(`^(claude-|gpt-|o[1-9])[a-zA-Z0-9.-]{1,70}$`)
 
 func localHash(s string) string {
 	if s == "" {
@@ -47,6 +47,10 @@ func writeLocalUsage(d requestDetail, session, execution, kind, provider, model 
 	}
 	if i := strings.LastIndexByte(model, '/'); i >= 0 {
 		model = model[i+1:]
+	}
+	// Variants such as claude-opus-5-6[1m] or gpt-6(high) count as their base model.
+	if i := strings.IndexAny(model, "[("); i > 0 {
+		model = model[:i]
 	}
 	if !localModel.MatchString(model) {
 		model = "other"
