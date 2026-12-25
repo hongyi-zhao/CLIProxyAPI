@@ -4,9 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +27,25 @@ func localHash(s string) string {
 	}
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:16])
+}
+
+// localQuota keeps the share used and reset time of each plan window that a
+// Claude subscription reports on its replies.
+func localQuota(h http.Header) map[string]any {
+	quota := map[string]any{}
+	for _, window := range []string{"5h", "7d", "7d_oi"} {
+		prefix := "Anthropic-Ratelimit-Unified-" + window
+		used, err := strconv.ParseFloat(h.Get(prefix+"-Utilization"), 64)
+		if err != nil || math.IsNaN(used) || used < 0 || used > 100 {
+			continue
+		}
+		reset, err := strconv.ParseInt(h.Get(prefix+"-Reset"), 10, 64)
+		if err != nil || reset <= 0 {
+			continue
+		}
+		quota[window] = map[string]any{"used": used, "reset": reset}
+	}
+	return quota
 }
 
 func writeLocalUsage(d requestDetail, session, execution, kind, provider, model string, cost *coreusage.CostDetails) {
@@ -77,6 +99,9 @@ func writeLocalUsage(d requestDetail, session, execution, kind, provider, model 
 	}
 	if kind == "api_key" && cost != nil && cost.Cost != nil {
 		row["reportedCost"] = *cost.Cost
+	}
+	if quota := localQuota(d.ResponseHeaders); len(quota) > 0 {
+		row["quota"] = quota
 	}
 	b, err := json.Marshal(row)
 	if err != nil {

@@ -2,6 +2,7 @@ package redisqueue
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,5 +41,25 @@ func TestLocalUsageModelNames(t *testing.T) {
 				t.Fatalf("model = %q, want %q", row.Model, want)
 			}
 		})
+	}
+}
+
+func TestLocalUsageQuota(t *testing.T) {
+	h := http.Header{}
+	h.Set("anthropic-ratelimit-unified-5h-utilization", "0")
+	h.Set("anthropic-ratelimit-unified-5h-reset", "1798227000")
+	h.Set("anthropic-ratelimit-unified-7d-utilization", "0.43")
+	h.Set("anthropic-ratelimit-unified-7d-reset", "1798264800")
+	h.Set("anthropic-ratelimit-unified-7d_oi-utilization", "NaN")
+	h.Set("anthropic-ratelimit-unified-7d_oi-reset", "1798264800")
+	b, err := json.Marshal(localQuota(h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"5h":{"reset":1798227000,"used":0},"7d":{"reset":1798264800,"used":0.43}}`; string(b) != want {
+		t.Fatalf("quota = %s, want %s", b, want)
+	}
+	if got := localQuota(nil); len(got) != 0 {
+		t.Fatalf("quota without headers = %v", got)
 	}
 }
