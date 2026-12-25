@@ -105,7 +105,6 @@ type reviewedInPlaceByteWrite struct {
 }
 
 var reviewedInPlaceByteWrites = map[string]reviewedInPlaceByteWrite{
-	"sdk/cliproxy/session/identity.go":                              {1, "rootHasher copies a string into its private scratch array for synchronous hash writes; no JSON parser reads the array"},
 	"internal/kvstore/bolt_store.go":                                {1, "copies into a freshly allocated envelope before publication; no no-copy JSON result can alias the destination"},
 	"internal/translator/common/apply_patch_responses.go":           {1, "shifts [][]byte item references in a private output slice; no byte of any JSON payload is rewritten"},
 	"internal/translator/common/gemini.go":                          {1, "copies [][]byte content references into a freshly allocated output slice; no byte of any JSON payload is rewritten"},
@@ -124,6 +123,7 @@ var reviewedInPlaceByteWrites = map[string]reviewedInPlaceByteWrite{
 	"internal/pluginstore/auth.go":                                  {1, "zeroes a locally built credential buffer after base64 encoding copied it out"},
 	"sdk/cliproxy/auth/conductor_home.go":                           {1, "shifts creditsCandidateEntry structs inside a local slice to prioritize the session-bound auth; no byte of any JSON payload is rewritten"},
 	"sdk/cliproxy/auth/selector_weighted.go":                        {2, "shifts weightedPoolMember bookkeeping structs when inserting or removing members; no byte of any JSON payload is rewritten"},
+	"sdk/cliproxy/session/identity.go":                              {1, "copies string chunks into a private rootHasher scratch buffer for SHA-256; no JSON result aliases it"},
 }
 
 // TestInPlaceByteWritesAreReviewed keeps the set of in-place byte writes small
