@@ -251,6 +251,11 @@ func (s *Service) Run(ctx context.Context) error {
 			s.refreshModelRegistrationForAuthWithContext(ctx, a, nil)
 		})
 	}
+	if os.Getenv("CPA_CLAUDE_KEY_MODELS") == "1" && !homeEnabled && s.coreManager != nil {
+		s.coreManager.StartClaudeCatalog(ctx, func(ctx context.Context, a *coreauth.Auth) {
+			s.refreshModelRegistrationForAuthWithContext(ctx, a, nil)
+		})
+	}
 	if activated || discoverAccounts {
 		if !homeEnabled && s.coreManager != nil && s.pluginHost == nil {
 			s.registerModelsForAuthBatch(ctx, s.coreManager.List())

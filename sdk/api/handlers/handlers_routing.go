@@ -330,6 +330,7 @@ func (h *BaseAPIHandler) providersForExecution(modelName, originalRequestedModel
 	if len(requestContexts) > 0 && h != nil && h.AuthManager != nil && errMsg != nil && errMsg.StatusCode == http.StatusBadRequest && len(RegisteredModelProviders(modelName, thinking.ParseSuffix(modelName).ModelName)) == 0 {
 		live := h.AuthManager.CodexCatalog()
 		live.Refresh(requestContexts[0], true)
+		h.AuthManager.ClaudeCatalog().Refresh(requestContexts[0], true)
 		h.AuthManager.EnsureLazyAntigravityCatalog(requestContexts[0], modelName)
 		providers, model, errMsg = h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
 		if errMsg != nil && live.Unavailable() {

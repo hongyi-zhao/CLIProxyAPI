@@ -151,6 +151,8 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 		if entry := resolveConfigClaudeKeyForConfig(cfg, a); entry != nil {
 			if len(entry.Models) > 0 {
 				models = buildClaudeConfigModels(entry)
+			} else if upstream, governed := s.coreManager.ClaudeCatalog().Models(a, models); governed {
+				models = upstream
 			}
 			if authKind == "apikey" {
 				excluded = entry.ExcludedModels
