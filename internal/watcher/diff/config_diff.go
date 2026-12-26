@@ -502,6 +502,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 			if o.AlphaSearch != n.AlphaSearch {
 				changes = append(changes, fmt.Sprintf("codex[%d].alpha-search: %t -> %t", i, o.AlphaSearch, n.AlphaSearch))
 			}
+			if o.SupportConfigurationUpdate != n.SupportConfigurationUpdate {
+				changes = append(changes, fmt.Sprintf("codex[%d].support-configuration-update: %t -> %t", i, o.SupportConfigurationUpdate, n.SupportConfigurationUpdate))
+			}
 			changes = appendOptionalBoolChange(changes, fmt.Sprintf("codex[%d].disable-cooling", i), o.DisableCooling, n.DisableCooling)
 			changes = appendOptionalBoolChange(changes, fmt.Sprintf("codex[%d].disable-codex-cloaking", i), o.DisableCodexCloaking, n.DisableCodexCloaking)
 			changes = appendOptionalDisableImageGenerationChange(changes, fmt.Sprintf("codex[%d].disable-image-generation", i), o.DisableImageGeneration, n.DisableImageGeneration)

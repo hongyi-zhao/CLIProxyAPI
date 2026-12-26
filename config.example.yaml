@@ -729,6 +729,12 @@ upstream:
 # Uncomment the api-keys root and only the provider examples you want to configure.
 # Replace placeholder keys/URLs before using them.
 
+# Model lists are read from each upstream and refreshed about once a minute, for OAuth
+# accounts and API keys alike. A credential offers nothing until its upstream has answered.
+# Naming models under "models" replaces the upstream list for that key; this is required
+# for upstreams without a list endpoint, such as Vertex AI.
+# Start the server with CPA_LIVE_MODELS=0 to use the compiled-in lists instead.
+
 # BEGIN API KEY EXAMPLES
 
 # api-keys:
@@ -931,6 +937,7 @@ upstream:
 #           #   enabled: false                # opt this key out while the group stays pooled
 #           disable-codex-cloaking: false # optional: true disables cloaking; OAuth provider settings do not apply here
 #           alpha-search: false # optional: allow this key to serve /v1/alpha/search via base-url + /alpha/search
+#           support-configuration-update: false # optional: allow configuration_update for models this key offers without naming them above
 #           websockets: false # optional: use the Codex upstream WebSocket transport for downstream WebSocket requests
 #           http-to-websockets: false # optional: convert downstream HTTP requests to the Codex upstream WebSocket transport
 #

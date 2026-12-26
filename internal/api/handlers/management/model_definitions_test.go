@@ -804,3 +804,23 @@ func TestGetStaticModelDefinitions_V8MergesPluginCandidatesAndPreservesStaticMet
 		t.Fatalf("v0 dyn models = %+v, want legacy fallback [corp/wb-alias]", dynV0Models)
 	}
 }
+
+// With live lists on, the v8 endpoint reports what the accounts are offered,
+// which is nothing while no account has a list.
+func TestGetStaticModelDefinitions_LiveLists(t *testing.T) {
+	manager := coreauth.NewManager(nil, nil, nil)
+	manager.InstallUpstreamCatalog(func(context.Context, *coreauth.Auth) {})
+	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: t.TempDir()}, manager)
+	gin.SetMode(gin.TestMode)
+	for _, v8 := range []bool{true, false} {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Set(ConfigV8ContextKey, v8)
+		ctx.Params = gin.Params{{Key: "channel", Value: "claude"}}
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/v8/management/routing/model-definitions/claude", nil)
+		h.GetStaticModelDefinitions(ctx)
+		if empty := strings.Contains(rec.Body.String(), `"models":[]`); rec.Code != http.StatusOK || empty != v8 {
+			t.Fatalf("v8=%t: HTTP %d %.120s", v8, rec.Code, rec.Body.String())
+		}
+	}
+}

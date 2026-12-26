@@ -117,7 +117,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 		}
 	case "vertex":
 		// Vertex AI Gemini supports the same model identifiers as Gemini.
-		models = registry.GetGeminiVertexModels()
+		models = s.coreManager.UpstreamCatalog().Builtin(registry.GetGeminiVertexModels())
 		if entry := resolveConfigVertexCompatKeyForConfig(cfg, a); entry != nil {
 			if len(entry.Models) > 0 {
 				models = buildVertexCompatConfigModels(entry)
@@ -151,8 +151,6 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 		if entry := resolveConfigClaudeKeyForConfig(cfg, a); entry != nil {
 			if len(entry.Models) > 0 {
 				models = buildClaudeConfigModels(entry)
-			} else if upstream, governed := s.coreManager.ClaudeCatalog().Models(a, models); governed {
-				models = upstream
 			}
 			if authKind == "apikey" {
 				excluded = entry.ExcludedModels
@@ -202,7 +200,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				}
 			}
 		} else {
-			models = registry.GetDevinModels()
+			models = s.coreManager.UpstreamCatalog().Builtin(registry.GetDevinModels())
 		}
 		for _, model := range models {
 			if model != nil {
@@ -266,6 +264,9 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				}
 				isCompatAuth = true
 				ms := buildOpenAICompatibilityConfigModels(compat)
+				if live, governed := s.coreManager.UpstreamCatalog().Models(a, nil); governed && len(ms) == 0 {
+					ms = live
+				}
 				if providerKey == "" {
 					providerKey = "openai-compatibility"
 				}
@@ -298,6 +299,9 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 						providerKey = "openai-compatibility"
 					}
 					ms := cached.models
+					if live, governed := s.coreManager.UpstreamCatalog().Models(a, nil); governed && len(ms) == 0 {
+						ms = live
+					}
 					if len(ms) > 0 {
 						ms = s.appendPluginModels(providerKey, ms, nil)
 						published = s.registerResolvedModelsForAuthFenced(a, fence, providerKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
@@ -326,6 +330,17 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 					published = s.unregisterModelsForAuthFenced(a, fence)
 				}
 				return published
+			}
+		}
+	}
+	// Without an explicit models list the upstream decides what is offered. The
+	// compiled-in list chosen above then only describes models it also lists.
+	if live, governed := s.coreManager.UpstreamCatalog().Models(a, models); governed {
+		models = live
+		if provider == "codex" {
+			entry := resolveConfigCodexKeyForConfig(cfg, a)
+			for _, model := range models {
+				model.SupportConfigurationUpdate = entry != nil && entry.SupportConfigurationUpdate
 			}
 		}
 	}
@@ -1033,7 +1048,7 @@ func buildCodexConfigModels(entry *config.CodexKey) []*ModelInfo {
 		models := registry.GetCodexProModels()
 		for _, model := range models {
 			if model != nil {
-				model.SupportConfigurationUpdate = false
+				model.SupportConfigurationUpdate = entry.SupportConfigurationUpdate
 			}
 		}
 		return models

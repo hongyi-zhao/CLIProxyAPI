@@ -330,20 +330,34 @@ func (h *BaseAPIHandler) providersForExecution(modelName, originalRequestedModel
 	if len(requestContexts) > 0 && h != nil && h.AuthManager != nil && errMsg != nil && errMsg.StatusCode == http.StatusBadRequest && len(RegisteredModelProviders(modelName, thinking.ParseSuffix(modelName).ModelName)) == 0 {
 		live := h.AuthManager.CodexCatalog()
 		live.Refresh(requestContexts[0], true)
-		h.AuthManager.ClaudeCatalog().Refresh(requestContexts[0], true)
+		h.AuthManager.UpstreamCatalog().Refresh(requestContexts[0], true)
 		h.AuthManager.EnsureLazyAntigravityCatalog(requestContexts[0], modelName)
 		providers, model, errMsg = h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
-		if errMsg != nil && h.AuthManager.ClaudeCatalog().Unavailable(modelName) {
-			return nil, "", &interfaces.ErrorMessage{StatusCode: http.StatusServiceUnavailable, Error: errors.New("Claude upstream model list temporarily unavailable"), Addon: http.Header{"Retry-After": {"15"}}}
+		if errMsg != nil && h.AuthManager.UpstreamCatalog().Unavailable(modelName) {
+			return nil, "", catalogUnavailable("upstream model list temporarily unavailable")
 		}
 		if errMsg != nil && live.Unavailable() {
-			return nil, "", &interfaces.ErrorMessage{StatusCode: http.StatusServiceUnavailable, Error: errors.New("Codex account catalogs temporarily unavailable"), Addon: http.Header{"Retry-After": {"15"}}}
+			return nil, "", catalogUnavailable("Codex account catalogs temporarily unavailable")
 		}
 		if errMsg != nil && live.HasAccounts() && strings.Contains(errMsg.Error.Error(), "unknown provider for model") {
 			errMsg.Error = errors.New(strings.Replace(errMsg.Error.Error(), "unknown provider for model", "no eligible account advertises model", 1))
 		}
 	}
 	return providers, model, errMsg
+}
+
+// catalogUnavailableError tells the client when to try again. Addon headers would only
+// reach clients of servers that pass upstream headers through.
+type catalogUnavailableError string
+
+func (e catalogUnavailableError) Error() string { return string(e) }
+
+func (catalogUnavailableError) SafeResponseHeaders() http.Header {
+	return http.Header{"Retry-After": {"15"}}
+}
+
+func catalogUnavailable(message string) *interfaces.ErrorMessage {
+	return &interfaces.ErrorMessage{StatusCode: http.StatusServiceUnavailable, Error: catalogUnavailableError(message)}
 }
 
 // ResolveRequestedModelName resolves the special "auto" model name while respecting

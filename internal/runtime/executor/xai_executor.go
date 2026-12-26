@@ -107,6 +107,9 @@ func (e *XAIExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Auth)
 		req.Header.Del("Authorization")
 	}
 	ensureXAIUserAgent(req)
+	if req.URL != nil && xaiIsCLIChatProxyBaseURL(req.URL.Scheme+"://"+req.URL.Host+"/v1") {
+		applyXAICLIIdentity(req)
+	}
 	var attrs map[string]string
 	if auth != nil {
 		attrs = auth.Attributes

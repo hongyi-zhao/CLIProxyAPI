@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/api"
@@ -68,6 +69,17 @@ func (s *Service) Run(ctx context.Context) error {
 		s.cfgMu.Unlock()
 		s.applyKVStoreConfig(cfg)
 		redisqueue.SetUsageStatisticsEnabled(true)
+	}
+
+	// Model lists come from the upstreams. Switch this on before any credential is
+	// registered, so that a compiled-in list is never published first.
+	// CPA_LIVE_MODELS=0 restores the compiled-in lists.
+	liveModels := os.Getenv("CPA_LIVE_MODELS") != "0" && !homeEnabled && s.coreManager != nil
+	republish := func(ctx context.Context, a *coreauth.Auth) {
+		s.refreshModelRegistrationForAuthWithContext(ctx, a, nil)
+	}
+	if liveModels {
+		s.coreManager.InstallUpstreamCatalog(republish)
 	}
 
 	defer func() {
@@ -182,7 +194,6 @@ func (s *Service) Run(ctx context.Context) error {
 	// In socket mode systemd owns the backlog. Do not accept any connections
 	// until the local auth store, model registry and scheduler are populated.
 	activated := api.LocalSocketEnabled()
-	discoverAccounts := os.Getenv("CPA_CODEX_ACCOUNT_MODELS") == "1" && !homeEnabled && s.coreManager != nil
 	startHTTP := func() {
 		s.serverErr = make(chan error, 1)
 		go func() {
@@ -193,7 +204,7 @@ func (s *Service) Run(ctx context.Context) error {
 			}
 		}()
 	}
-	if !activated && !discoverAccounts {
+	if !activated && !liveModels {
 		startHTTP()
 		time.Sleep(100 * time.Millisecond)
 		if currentCfg := s.currentConfig(); currentCfg != nil {
@@ -246,17 +257,13 @@ func (s *Service) Run(ctx context.Context) error {
 
 	// The standard builder always creates a plugin host, even when no plugins
 	// are configured. Its presence does not imply it owns OAuth accounts.
-	if discoverAccounts {
-		s.coreManager.StartCodexCatalog(ctx, func(ctx context.Context, a *coreauth.Auth) {
-			s.refreshModelRegistrationForAuthWithContext(ctx, a, nil)
-		})
+	if liveModels {
+		var lists sync.WaitGroup
+		lists.Go(func() { s.coreManager.StartCodexCatalog(ctx, republish) })
+		lists.Go(func() { s.coreManager.StartUpstreamCatalog(ctx, republish) })
+		lists.Wait()
 	}
-	if os.Getenv("CPA_CLAUDE_KEY_MODELS") == "1" && !homeEnabled && s.coreManager != nil {
-		s.coreManager.StartClaudeCatalog(ctx, func(ctx context.Context, a *coreauth.Auth) {
-			s.refreshModelRegistrationForAuthWithContext(ctx, a, nil)
-		})
-	}
-	if activated || discoverAccounts {
+	if activated || liveModels {
 		if !homeEnabled && s.coreManager != nil && s.pluginHost == nil {
 			s.registerModelsForAuthBatch(ctx, s.coreManager.List())
 			s.coreManager.RefreshSchedulerAll()

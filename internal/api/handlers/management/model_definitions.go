@@ -60,7 +60,8 @@ func (h *Handler) RefreshModelDefinitions(c *gin.Context) {
 	})
 }
 
-// GetStaticModelDefinitions returns static model metadata for a given channel.
+// GetStaticModelDefinitions returns the models of a given channel: what its
+// upstreams list now, or static metadata when live lists are switched off.
 // Channel is provided via path param (:channel) or query param (?channel=...).
 func (h *Handler) GetStaticModelDefinitions(c *gin.Context) {
 	channel := strings.TrimSpace(c.Param("channel"))
@@ -77,6 +78,17 @@ func (h *Handler) GetStaticModelDefinitions(c *gin.Context) {
 	fromStatic := len(models) > 0
 	fromPluginStatic := false
 	isV8 := c.GetBool(ConfigV8ContextKey)
+	if isV8 && fromStatic && h != nil && h.authManager.UpstreamCatalog() != nil {
+		live := h.authManager.LiveModelDefinitions(normalizedChannel, models)
+		if len(live) == 0 {
+			live = registry.GetGlobalRegistry().GetModelCandidatesByProvider(normalizedChannel)
+		}
+		if len(live) == 0 {
+			live = append(live, sortedAvailableModelsByProvider(normalizedChannel)...)
+		}
+		c.JSON(http.StatusOK, gin.H{"channel": normalizedChannel, "models": append([]*registry.ModelInfo{}, live...)})
+		return
+	}
 	var candidates []*registry.ModelInfo
 	if isV8 && (normalizedChannel == "antigravity" || !fromStatic || h.hasAuthModelProvider(normalizedChannel)) {
 		candidates = registry.GetGlobalRegistry().GetModelCandidatesByProvider(normalizedChannel)

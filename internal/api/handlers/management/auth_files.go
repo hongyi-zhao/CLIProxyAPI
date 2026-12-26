@@ -391,6 +391,10 @@ func (h *Handler) GetAuthFileModels(c *gin.Context) {
 		live.Refresh(c.Request.Context(), true)
 		catalog = live.Status(authID)
 	}
+	if live := h.authManager.UpstreamCatalog(); live != nil && catalog == nil {
+		live.Refresh(c.Request.Context(), true)
+		catalog = live.Status(authID)
+	}
 	reg := registry.GetGlobalRegistry()
 	models := reg.GetModelsForClient(authID)
 

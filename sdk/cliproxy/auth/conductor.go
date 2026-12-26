@@ -250,7 +250,7 @@ type resultPolicyHolder struct {
 // Manager orchestrates auth lifecycle, selection, execution, and persistence.
 type Manager struct {
 	codexCatalog              atomic.Pointer[CodexCatalog]
-	claudeCatalog             atomic.Pointer[ClaudeCatalog]
+	upstreamCatalog           atomic.Pointer[UpstreamCatalog]
 	lazyAntigravityCatalog    func(context.Context, string)
 	inFlightTracker           *inFlightTracker
 	store                     Store

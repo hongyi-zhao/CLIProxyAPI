@@ -4,9 +4,11 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	sdkconfig "github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
@@ -43,11 +45,17 @@ func TestClaudeModelBeforeUpstreamList(t *testing.T) {
 			}}); err != nil {
 				t.Fatal(err)
 			}
-			m.StartClaudeCatalog(t.Context(), func(context.Context, *coreauth.Auth) {})
+			m.StartUpstreamCatalog(t.Context(), func(context.Context, *coreauth.Auth) {})
 			h := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, m)
 			_, _, errMsg := h.providersForExecution(tc.model, tc.model, false, modelRouteDecision{}, modelExecutionOptions{}, t.Context())
 			if errMsg == nil || errMsg.StatusCode != tc.want {
 				t.Fatalf("got %+v, want HTTP %d", errMsg, tc.want)
+			}
+			rec := httptest.NewRecorder()
+			ginCtx, _ := gin.CreateTestContext(rec)
+			h.WriteErrorResponse(ginCtx, errMsg)
+			if retry := rec.Header().Get("Retry-After"); (retry == "15") != (tc.want == http.StatusServiceUnavailable) {
+				t.Fatalf("Retry-After = %q with HTTP %d", retry, rec.Code)
 			}
 		})
 	}

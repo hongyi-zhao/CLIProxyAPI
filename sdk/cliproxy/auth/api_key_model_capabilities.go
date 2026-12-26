@@ -255,7 +255,7 @@ func lookupUnlistedCodexAPIKeyModelCapability(routing *apiKeyModelRoutingSnapsho
 		}
 	}
 	info := modelconfig.ResolveModelInfo(upstreamModel, "codex", nil)
-	info.SupportConfigurationUpdate = false
+	info.SupportConfigurationUpdate = entry.SupportConfigurationUpdate
 	return info, true
 }
 

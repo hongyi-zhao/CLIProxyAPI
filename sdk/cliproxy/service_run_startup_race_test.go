@@ -18,6 +18,8 @@ import (
 )
 
 func TestServiceRun_WatcherReloadConcurrentWithStartupModelRegistration_Issue6583(t *testing.T) {
+	// The race under test is about registration order, not about where lists come from.
+	t.Setenv("CPA_LIVE_MODELS", "0")
 	ln, errListen := net.Listen("tcp", "127.0.0.1:0")
 	if errListen != nil {
 		t.Fatalf("failed to listen: %v", errListen)

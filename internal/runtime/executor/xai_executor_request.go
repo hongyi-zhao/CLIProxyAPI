@@ -432,13 +432,18 @@ func applyXAIChatHeaders(r *http.Request, auth *cliproxyauth.Auth, token string,
 		return
 	}
 	applyXAIDefaultHeaders(r, token, stream, sessionID)
+	applyXAICLIIdentity(r)
+	applyXAICustomHeaders(r, auth, clientHeaders...)
+}
+
+// applyXAICLIIdentity sets the client headers that the CLI chat-proxy requires.
+func applyXAICLIIdentity(r *http.Request) {
 	clientVer := xaiClientVersion()
 	r.Header.Set(xaiTokenAuthHeader, xaiTokenAuthValue)
 	r.Header.Set(xaiClientVersionHeader, clientVer)
 	r.Header.Set("User-Agent", "xai-grok-workspace/"+clientVer)
 	r.Header.Set(xaiClientIdentifierHeader, xaiClientIdentifierValue)
 	r.Header.Set(xaiAuthenticateResponseHeader, xaiAuthenticateResponseValue)
-	applyXAICustomHeaders(r, auth, clientHeaders...)
 }
 
 func xaiResolveComposerSessionID(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, baseModel string) (string, error) {
