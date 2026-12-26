@@ -137,7 +137,6 @@ func (s *Server) setupRoutes() {
 		codexDirect.POST("/responses/compact", openaiResponsesHandlers.Compact)
 		codexDirect.POST("/alpha/search", s.codexAlphaSearch)
 		codexDirect.GET("/models", s.codexModels(s.unifiedModelsHandler(openaiHandlers, claudeCodeHandlers)))
-		codexDirect.GET("/:call_id", s.codexLiveHandler.HandleCodexSideband)
 	}
 
 	// Muse Code CLI direct endpoints (beside /v1)

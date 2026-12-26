@@ -21,16 +21,6 @@ const externalJoinTimeout = 10 * time.Second
 // codexCallIDPattern matches the call IDs that Codex accepts from OpenAI.
 var codexCallIDPattern = regexp.MustCompile(`^(?:rtc_[A-Za-z0-9_-]{1,124}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$`)
 
-// HandleCodexSideband serves the stock Codex client, which appends the call ID
-// directly to its provider base URL. Other paths keep answering 404.
-func (h *Handler) HandleCodexSideband(c *gin.Context) {
-	if !codexCallIDPattern.MatchString(c.Param("call_id")) {
-		c.Status(http.StatusNotFound)
-		return
-	}
-	h.HandleSideband(c)
-}
-
 // canJoinExternalCall limits the fallback to calls that Codex may have created
 // itself. Client secrets are scoped to calls recorded by this gateway.
 func (h *Handler) canJoinExternalCall(c *gin.Context, style sidebandStyle, callID string) bool {

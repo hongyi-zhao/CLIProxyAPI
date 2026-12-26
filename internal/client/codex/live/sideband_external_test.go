@@ -60,7 +60,6 @@ func newExternalCallServers(t *testing.T, owner string, refusal int, scoped bool
 		}
 	})
 	router.GET("/v1/live/:call_id", handler.HandleSideband)
-	router.GET("/backend-api/codex/:call_id", handler.HandleCodexSideband)
 	gateway := httptest.NewServer(router)
 	t.Cleanup(gateway.Close)
 	return "ws" + strings.TrimPrefix(gateway.URL, "http"), func() []string {
@@ -83,7 +82,7 @@ func dialExternal(t *testing.T, url string) (*websocket.Conn, int) {
 }
 
 func TestExternalCallJoinsWithOwningAccount(t *testing.T) {
-	for _, path := range []string{"/backend-api/codex/", "/v1/live/"} {
+	for _, path := range []string{"/v1/live/"} {
 		base, seen := newExternalCallServers(t, "b", http.StatusNotFound, false)
 		conn, status := dialExternal(t, base+path+externalCallID)
 		if conn == nil {
@@ -105,7 +104,7 @@ func TestExternalCallJoinsWithOwningAccount(t *testing.T) {
 func TestExternalCallReportsWhyNoAccountJoined(t *testing.T) {
 	for refusal, want := range map[int]int{http.StatusNotFound: http.StatusNotFound, http.StatusServiceUnavailable: http.StatusServiceUnavailable} {
 		base, seen := newExternalCallServers(t, "elsewhere", refusal, false)
-		if conn, status := dialExternal(t, base+"/backend-api/codex/"+externalCallID); conn != nil || status != want {
+		if conn, status := dialExternal(t, base+"/v1/live/"+externalCallID); conn != nil || status != want {
 			t.Fatalf("refusal %d: status %d, want %d", refusal, status, want)
 		}
 		if got := strings.Join(seen(), ","); got != "a,b" {
@@ -119,9 +118,8 @@ func TestExternalCallNeverContactsUpstreamOutsideItsScope(t *testing.T) {
 		path   string
 		scoped bool
 	}{
-		{path: "/backend-api/codex/usage"},
 		{path: "/v1/live/not-a-codex-call"},
-		{path: "/backend-api/codex/" + externalCallID, scoped: true},
+		{path: "/v1/live/" + externalCallID, scoped: true},
 	} {
 		base, seen := newExternalCallServers(t, "a", http.StatusNotFound, tc.scoped)
 		if conn, status := dialExternal(t, base+tc.path); conn != nil || status != http.StatusNotFound {
