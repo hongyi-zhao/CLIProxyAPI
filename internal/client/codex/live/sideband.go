@@ -331,6 +331,10 @@ func (h *Handler) HandleSideband(c *gin.Context) {
 		return
 	case sessionClaimAcquired:
 	default:
+		if h.canJoinExternalCall(c, style, callID) {
+			h.joinExternalCall(c, style, callID)
+			return
+		}
 		writeLiveError(c, http.StatusNotFound, "Codex live session not found")
 		return
 	}
