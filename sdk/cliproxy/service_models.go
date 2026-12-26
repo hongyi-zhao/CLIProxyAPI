@@ -266,6 +266,8 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				ms := buildOpenAICompatibilityConfigModels(compat)
 				if live, governed := s.coreManager.UpstreamCatalog().Models(a, nil); governed && len(ms) == 0 {
 					ms = live
+				} else {
+					ms = s.coreManager.UpstreamCatalog().Configured(a, ms)
 				}
 				if providerKey == "" {
 					providerKey = "openai-compatibility"
@@ -301,6 +303,8 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 					ms := cached.models
 					if live, governed := s.coreManager.UpstreamCatalog().Models(a, nil); governed && len(ms) == 0 {
 						ms = live
+					} else {
+						ms = s.coreManager.UpstreamCatalog().Configured(a, ms)
 					}
 					if len(ms) > 0 {
 						ms = s.appendPluginModels(providerKey, ms, nil)
@@ -334,7 +338,8 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 		}
 	}
 	// Without an explicit models list the upstream decides what is offered. The
-	// compiled-in list chosen above then only describes models it also lists.
+	// compiled-in list chosen above then only describes models it also lists. An
+	// explicit list restricts the upstream's, it does not add to it.
 	if live, governed := s.coreManager.UpstreamCatalog().Models(a, models); governed {
 		models = live
 		if provider == "codex" {
@@ -343,6 +348,8 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				model.SupportConfigurationUpdate = entry != nil && entry.SupportConfigurationUpdate
 			}
 		}
+	} else {
+		models = s.coreManager.UpstreamCatalog().Configured(a, models)
 	}
 	if ctx.Err() != nil {
 		return true

@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/MoeForge/moego/regexp"
 	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/sync/singleflight"
 )
@@ -25,6 +27,8 @@ const (
 	// Inference may still work while the list endpoint is down, so the last list
 	// survives a short outage. Beyond this it no longer shows what is served.
 	upstreamCatalogGrace = time.Hour
+	// catalogNoList is the state of an upstream without a list endpoint.
+	catalogNoList = "unlisted"
 
 	anthropicOrigin  = "https://api.anthropic.com"
 	geminiOrigin     = "https://generativelanguage.googleapis.com"
@@ -80,6 +84,8 @@ func claudeModelID(id string) string {
 	}
 	return prefixedModelID("claude-")(id)
 }
+
+var claudeSnapshotDate = regexp.MustCompile(`-20[0-9]{6}$`)
 
 // openAIModelID keeps models the Responses transport can serve. The public list
 // also carries embedding, speech, realtime and moderation models.
@@ -209,11 +215,14 @@ type upstreamCatalogEntry struct {
 	checked, fetched time.Time
 	state            string
 	models           []upstreamModel
+	// listed holds every ID the upstream returned, also those of models that
+	// this route offers only when the configuration names them.
+	listed []string
 }
 
 // UpstreamCatalog keeps the model list that each credential's upstream currently
-// serves, for OAuth accounts and API keys alike. An explicit models list in the
-// configuration remains the user's own choice and is left alone.
+// serves, for OAuth accounts and API keys alike. A models list in the
+// configuration restricts that list; it cannot add to it.
 type UpstreamCatalog struct {
 	manager *Manager
 	publish func(context.Context, *Auth)
@@ -236,12 +245,20 @@ func upstreamCatalogKey(a *Auth) [32]byte {
 	return sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 }
 
-func eligibleUpstreamCatalog(a *Auth) bool {
-	if a == nil || a.Disabled || a.Status == StatusDisabled || a.Attributes["models_hash"] != "" || eligibleCodex(a) {
+// watchedUpstreamCatalog reports a credential whose upstream list is kept.
+func watchedUpstreamCatalog(a *Auth) bool {
+	if a == nil || a.Disabled || a.Status == StatusDisabled || eligibleCodex(a) {
 		return false
 	}
 	_, known := upstreamDialects[authCatalogProvider(a)]
 	return known
+}
+
+func namesModels(a *Auth) bool { return a.Attributes["models_hash"] != "" }
+
+// eligibleUpstreamCatalog reports a credential that offers its whole list.
+func eligibleUpstreamCatalog(a *Auth) bool {
+	return watchedUpstreamCatalog(a) && !namesModels(a)
 }
 
 // UpstreamCatalog returns nil when live model lists are switched off.
@@ -333,18 +350,18 @@ func (c *UpstreamCatalog) request(ctx context.Context, a *Auth, next string) ([]
 	return b, resp.StatusCode
 }
 
-func (c *UpstreamCatalog) fetch(ctx context.Context, a *Auth) ([]upstreamModel, int) {
+func (c *UpstreamCatalog) fetch(ctx context.Context, a *Auth) ([]upstreamModel, []string, int) {
 	dialect := upstreamDialects[authCatalogProvider(a)]
-	models := make([]upstreamModel, 0)
+	models, listed := make([]upstreamModel, 0), make([]string, 0)
 	seen := make(map[string]bool)
 	next := ""
 	for range upstreamCatalogMaxPages {
 		body, status := c.get(ctx, a.Clone(), next)
 		if status != http.StatusOK {
-			return nil, status
+			return nil, nil, status
 		}
 		if !ojson.ValidBytes(body) {
-			return nil, 0
+			return nil, nil, 0
 		}
 		page := ojson.ParseBytes(body)
 		rows := page.Get("data")
@@ -352,14 +369,15 @@ func (c *UpstreamCatalog) fetch(ctx context.Context, a *Auth) ([]upstreamModel, 
 			rows = page.Get("models")
 		}
 		if !rows.IsArray() {
-			return nil, 0
+			return nil, nil, 0
 		}
 		for _, raw := range rows.Array() {
+			row := parseUpstreamModel(raw)
+			listed = append(listed, strings.TrimPrefix(row.ID, "models/"))
 			if methods := raw.Get("supportedGenerationMethods"); methods.IsArray() &&
 				!slices.ContainsFunc(methods.Array(), func(m ojson.Result) bool { return m.String() == "generateContent" }) {
 				continue
 			}
-			row := parseUpstreamModel(raw)
 			if row.ID = dialect.model(row.ID); row.ID == "" || seen[row.ID] {
 				continue
 			}
@@ -368,7 +386,8 @@ func (c *UpstreamCatalog) fetch(ctx context.Context, a *Auth) ([]upstreamModel, 
 		}
 		token := page.Get("nextPageToken").String()
 		if token == "" && !page.Get("has_more").Bool() {
-			return models, http.StatusOK
+			slices.Sort(listed)
+			return models, listed, http.StatusOK
 		}
 		token = cmp.Or(token, page.Get("last_id").String())
 		if token == "" || token == next {
@@ -377,13 +396,13 @@ func (c *UpstreamCatalog) fetch(ctx context.Context, a *Auth) ([]upstreamModel, 
 		next = token
 	}
 	// A partial list must not withdraw models that were not reached.
-	return nil, 0
+	return nil, nil, 0
 }
 
 func (c *UpstreamCatalog) load(ctx context.Context, a *Auth, previous upstreamCatalogEntry) upstreamCatalogEntry {
 	ctx, cancel := registry.AccountCatalogContext(ctx)
 	defer cancel()
-	models, status := c.fetch(ctx, a)
+	models, listed, status := c.fetch(ctx, a)
 	was := previous.state
 	next := upstreamCatalogEntry{identity: upstreamCatalogKey(a), checked: c.now(), state: "unavailable"}
 	refused := status == http.StatusUnauthorized || status == http.StatusForbidden
@@ -393,17 +412,19 @@ func (c *UpstreamCatalog) load(ctx context.Context, a *Auth, previous upstreamCa
 	}
 	switch {
 	case status == http.StatusOK:
-		next.fetched, next.models, next.state = next.checked, models, "live"
+		next.fetched, next.models, next.listed, next.state = next.checked, models, listed, "live"
 	case refused:
 		next.state = "denied"
 	case previous.identity == next.identity && !previous.fetched.IsZero() && next.checked.Sub(previous.fetched) < upstreamCatalogGrace:
 		previous.checked, previous.state = next.checked, "stale"
 		next = previous
+	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented:
+		next.state = catalogNoList
 	}
 	if next.state != was {
 		log.Infof("%s model list %s: %s, %d models (HTTP %d)", a.Provider, a.ID, next.state, len(next.models), status)
-		if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
-			log.Warnf("%s upstream of %s publishes no model list; name its models in the configuration", a.Provider, a.ID)
+		if next.state == catalogNoList {
+			log.Warnf("%s upstream of %s publishes no model list; it offers only the models named in the configuration", a.Provider, a.ID)
 		}
 	}
 	return next
@@ -430,7 +451,7 @@ func (c *UpstreamCatalog) Refresh(ctx context.Context, interactive bool) {
 		slots := make(chan struct{}, 4)
 		var wg sync.WaitGroup
 		for _, a := range c.manager.List() {
-			if !eligibleUpstreamCatalog(a) {
+			if !watchedUpstreamCatalog(a) {
 				continue
 			}
 			current[a.ID] = true
@@ -438,6 +459,9 @@ func (c *UpstreamCatalog) Refresh(ctx context.Context, interactive bool) {
 			wait := catalogTTL
 			if interactive || prev.state != "live" {
 				wait = catalogRetry
+			}
+			if prev.state == catalogNoList {
+				wait = catalogTTL
 			}
 			if age := c.now().Sub(prev.checked); !prev.checked.IsZero() && age >= 0 && age < wait {
 				continue
@@ -447,13 +471,14 @@ func (c *UpstreamCatalog) Refresh(ctx context.Context, interactive bool) {
 				defer func() { <-slots }()
 				next := c.load(ctx, a, prev)
 				latest, ok := c.manager.GetByID(a.ID)
-				if ctx.Err() != nil || !ok || !eligibleUpstreamCatalog(latest) || upstreamCatalogKey(latest) != next.identity {
+				if ctx.Err() != nil || !ok || !watchedUpstreamCatalog(latest) || upstreamCatalogKey(latest) != next.identity {
 					return
 				}
 				c.mu.Lock()
 				c.entries[a.ID] = next
 				c.mu.Unlock()
-				if prev.checked.IsZero() || !reflect.DeepEqual(prev.models, next.models) {
+				if prev.checked.IsZero() || !reflect.DeepEqual(prev.models, next.models) || !slices.Equal(prev.listed, next.listed) ||
+					(prev.state == catalogNoList) != (next.state == catalogNoList) {
 					c.publish(context.WithoutCancel(ctx), latest)
 				}
 			})
@@ -478,7 +503,8 @@ func (c *UpstreamCatalog) Unavailable(model string) bool {
 	}
 	name := model[strings.LastIndex(model, "/")+1:]
 	for _, a := range c.manager.List() {
-		if !eligibleUpstreamCatalog(a) || upstreamDialects[authCatalogProvider(a)].model(name) == "" {
+		// Configured aliases can have any name.
+		if !watchedUpstreamCatalog(a) || !namesModels(a) && upstreamDialects[authCatalogProvider(a)].model(name) == "" {
 			continue
 		}
 		if state := c.entry(a).state; state == "" || state == "unavailable" {
@@ -544,16 +570,53 @@ func (c *UpstreamCatalog) Models(a *Auth, metadata []*registry.ModelInfo) ([]*re
 			info.OutputTokenLimit = cmp.Or(row.OutputLimit, info.OutputTokenLimit)
 		}
 		if len(row.Levels) > 0 || row.Levels != nil && info.Thinking != nil {
-			thinking := registry.ThinkingSupport{}
+			support := registry.ThinkingSupport{}
 			if info.Thinking != nil {
-				thinking = *info.Thinking
+				support = *info.Thinking
 			}
-			thinking.Levels = slices.Clone(row.Levels)
-			info.Thinking = &thinking
+			support.Levels = slices.Clone(row.Levels)
+			info.Thinking = &support
 		}
 		out = append(out, &info)
 	}
 	return out, true
+}
+
+// Configured keeps those of the models named in the configuration that the
+// upstream lists now, judged by the name sent upstream. Only an upstream without
+// a list endpoint leaves the configuration as the sole source.
+func (c *UpstreamCatalog) Configured(a *Auth, models []*registry.ModelInfo) []*registry.ModelInfo {
+	if c == nil || !watchedUpstreamCatalog(a) {
+		return models
+	}
+	item := c.entry(a)
+	if item.state == catalogNoList {
+		return models
+	}
+	dialect := upstreamDialects[authCatalogProvider(a)]
+	offered := make(map[string]bool, 2*len(item.listed))
+	for _, id := range item.listed {
+		offered[id] = true
+		if native := dialect.model(id); native != "" {
+			offered[native] = true
+			if dialect.kind == "claude" {
+				// Anthropic lists dated snapshots and also serves their undated names.
+				offered[claudeSnapshotDate.ReplaceAllString(native, "")] = true
+			}
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(models), func(model *registry.ModelInfo) bool {
+		if model == nil {
+			return true
+		}
+		name := thinking.ParseSuffix(cmp.Or(model.MetadataModelID, model.ID)).ModelName
+		name = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(name), "[1m]"), "models/")
+		if dialect.kind == "claude" {
+			name = strings.TrimSuffix(name, "-latest")
+		}
+		native := dialect.model(name)
+		return !offered[name] && (native == "" || !offered[native])
+	})
 }
 
 // Status describes one credential's list for the management API.
@@ -562,7 +625,7 @@ func (c *UpstreamCatalog) Status(id string) map[string]any {
 		return nil
 	}
 	a, ok := c.manager.GetByID(id)
-	if !ok || !eligibleUpstreamCatalog(a) {
+	if !ok || !watchedUpstreamCatalog(a) {
 		return nil
 	}
 	item := c.entry(a)

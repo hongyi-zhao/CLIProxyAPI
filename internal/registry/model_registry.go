@@ -117,6 +117,10 @@ type ModelInfo struct {
 	// IsCompat enables compatibility handling for this configured API-key model.
 	// It is internal metadata and is not exposed in model listings.
 	IsCompat bool `json:"-"`
+
+	// Unlisted accepts requests that name the model without offering it, because no
+	// upstream reports whether the account may use it.
+	Unlisted bool `json:"-"`
 }
 
 // ModelConfig holds optional runtime overrides for a model definition.
@@ -1814,16 +1818,44 @@ type AvailableModelCatalogEntry struct {
 	Providers []string
 }
 
+// unlistedModelsLocked returns the models that every client serving them marks as
+// unlisted. An empty provider considers all clients.
+func (r *ModelRegistry) unlistedModelsLocked(provider string) map[string]bool {
+	unlisted := make(map[string]bool)
+	for _, wanted := range []bool{true, false} {
+		for clientID, infos := range r.clientModelInfos {
+			if provider != "" && r.clientProviders[clientID] != provider {
+				continue
+			}
+			for id, info := range infos {
+				if info == nil || info.Unlisted != wanted {
+					continue
+				}
+				if wanted {
+					unlisted[id] = true
+				} else {
+					delete(unlisted, id)
+				}
+			}
+		}
+		if len(unlisted) == 0 {
+			break
+		}
+	}
+	return unlisted
+}
+
 // GetAvailableModelInfos returns cloned metadata for all currently available models.
 func (r *ModelRegistry) GetAvailableModelInfos() []*ModelInfo {
 	now := r.now()
 	r.mutex.RLock()
 	defer r.mutex.RUnlock()
 
+	unlisted := r.unlistedModelsLocked("")
 	result := make([]*ModelInfo, 0, len(r.models))
-	for _, registration := range r.models {
+	for modelID, registration := range r.models {
 		available, _ := modelRegistrationAvailability(registration, now)
-		if !available || registration == nil || registration.Info == nil {
+		if !available || unlisted[modelID] || registration == nil || registration.Info == nil {
 			continue
 		}
 		result = append(result, cloneModelInfo(registration.Info))
@@ -1844,10 +1876,11 @@ func (r *ModelRegistry) GetAvailableModelCatalog() []AvailableModelCatalogEntry 
 	r.mutex.RLock()
 	defer r.mutex.RUnlock()
 
+	unlisted := r.unlistedModelsLocked("")
 	result := make([]AvailableModelCatalogEntry, 0, len(r.models))
-	for _, registration := range r.models {
+	for modelID, registration := range r.models {
 		available, _ := modelRegistrationAvailability(registration, now)
-		if !available || registration == nil || registration.Info == nil {
+		if !available || unlisted[modelID] || registration == nil || registration.Info == nil {
 			continue
 		}
 		result = append(result, AvailableModelCatalogEntry{
@@ -1882,10 +1915,11 @@ func (r *ModelRegistry) GetAvailableModelCatalogByProvider(provider string) []Av
 	r.mutex.RLock()
 	defer r.mutex.RUnlock()
 
+	unlisted := r.unlistedModelsLocked(provider)
 	result := make([]AvailableModelCatalogEntry, 0, len(r.models))
-	for _, registration := range r.models {
+	for modelID, registration := range r.models {
 		available, _ := modelRegistrationAvailability(registration, now)
-		if !available || registration == nil || registration.Info == nil {
+		if !available || unlisted[modelID] || registration == nil || registration.Info == nil {
 			continue
 		}
 		providers := r.availableProvidersForRegistrationLocked(registration, now)
@@ -2017,6 +2051,7 @@ func (r *ModelRegistry) buildAvailableModelsLocked(handlerType string, now time.
 		id   string
 		info *ModelInfo
 	}
+	unlisted := r.unlistedModelsLocked("")
 	entries := make([]availableModelEntry, 0, len(r.models))
 	var expiresAt time.Time
 
@@ -2025,7 +2060,7 @@ func (r *ModelRegistry) buildAvailableModelsLocked(handlerType string, now time.
 		if !registrationExpiresAt.IsZero() && (expiresAt.IsZero() || registrationExpiresAt.Before(expiresAt)) {
 			expiresAt = registrationExpiresAt
 		}
-		if !available || registration == nil || registration.Info == nil {
+		if !available || unlisted[modelID] || registration == nil || registration.Info == nil {
 			continue
 		}
 
@@ -2161,10 +2196,11 @@ func (r *ModelRegistry) GetAvailableModelsByProvider(provider string) []*ModelIn
 	}
 
 	now := r.now()
+	unlisted := r.unlistedModelsLocked(provider)
 	result := make([]*ModelInfo, 0, len(providerModels))
 
 	for modelID, entry := range providerModels {
-		if entry == nil || entry.count <= 0 {
+		if entry == nil || entry.count <= 0 || unlisted[modelID] {
 			continue
 		}
 		registration, ok := r.models[modelID]

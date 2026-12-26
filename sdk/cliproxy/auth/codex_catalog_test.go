@@ -181,3 +181,25 @@ func TestCodexCatalogCacheAndRevocation(t *testing.T) {
 		t.Fatal("expired snapshot retained")
 	}
 }
+
+// The account list never mentions image tools: they are accepted by name but
+// not offered, unless the account does list one.
+func TestCodexCatalogDoesNotOfferImageTools(t *testing.T) {
+	now := time.Unix(1234567, 0)
+	a := &Auth{ID: "codex-image-test", Provider: "codex", Status: StatusActive, Attributes: map[string]string{"auth_kind": "oauth"}, Metadata: map[string]any{"account_id": "a"}}
+	c := &CodexCatalog{now: func() time.Time { return now }, entries: map[string]accountCatalog{
+		a.ID: {identity: accountKey(a), checked: now, fetched: now, state: "live", models: []accountModel{{Slug: "gpt-listed"}, {Slug: "gpt-image-2"}}},
+	}}
+	unlisted := 0
+	for _, model := range c.Models(a, nil) {
+		if listed := model.ID == "gpt-listed" || model.ID == "gpt-image-2"; model.Unlisted == listed {
+			t.Errorf("%s: unlisted = %v", model.ID, model.Unlisted)
+		}
+		if model.Unlisted {
+			unlisted++
+		}
+	}
+	if unlisted == 0 {
+		t.Fatal("image tools can no longer be requested by name")
+	}
+}

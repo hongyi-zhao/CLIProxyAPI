@@ -94,13 +94,13 @@ func TestUpstreamCatalogPagesAndRejectsPartialLists(t *testing.T) {
 		}
 		return []byte(`{"data":[{"id":"claude-b"}],"has_more":false}`), 200
 	}
-	if models, status := c.fetch(t.Context(), catalogTestAuth("https://relay.test")); status != 200 || len(models) != 2 {
+	if models, _, status := c.fetch(t.Context(), catalogTestAuth("https://relay.test")); status != 200 || len(models) != 2 {
 		t.Fatalf("models=%v status=%d", models, status)
 	}
 	c.get = func(context.Context, *Auth, string) ([]byte, int) {
 		return []byte(`{"data":[{"id":"claude-a"}],"has_more":true,"last_id":"claude-a"}`), 200
 	}
-	if models, status := c.fetch(t.Context(), catalogTestAuth("https://relay.test")); status != 0 || models != nil {
+	if models, _, status := c.fetch(t.Context(), catalogTestAuth("https://relay.test")); status != 0 || models != nil {
 		t.Fatalf("partial list accepted: %v %d", models, status)
 	}
 }
@@ -294,7 +294,7 @@ func TestUpstreamCatalogContinuesGeminiPages(t *testing.T) {
 		}
 		return []byte(`{"models":[{"name":"models/gemini-b"}]}`), 200
 	}
-	if models, status := c.fetch(t.Context(), &Auth{Provider: "gemini"}); status != 200 || len(models) != 2 {
+	if models, _, status := c.fetch(t.Context(), &Auth{Provider: "gemini"}); status != 200 || len(models) != 2 {
 		t.Fatalf("models=%v status=%d", models, status)
 	}
 }
@@ -316,5 +316,76 @@ func TestLiveModelDefinitionsMergeAccounts(t *testing.T) {
 	c.Refresh(t.Context(), false)
 	if got := modelIDs(m.LiveModelDefinitions("Claude", []*registry.ModelInfo{{ID: "claude-builtin-only"}})); got != "claude-a,claude-b,claude-c" {
 		t.Fatalf("definitions = %q", got)
+	}
+}
+
+// Names in the configuration restrict the upstream's list and cannot add to it.
+func TestUpstreamCatalogConfiguredModels(t *testing.T) {
+	now := time.Unix(1234567, 0)
+	configured := func(names ...string) []*registry.ModelInfo {
+		models := make([]*registry.ModelInfo, 0, len(names))
+		for _, name := range names {
+			models = append(models, &registry.ModelInfo{ID: "alias-" + name, MetadataModelID: name})
+		}
+		return models
+	}
+	claude := &Auth{ID: "configured-claude", Provider: "claude", Status: StatusActive, Attributes: map[string]string{"api_key": "fixture", "models_hash": "x"}}
+	c, _ := newTestCatalog(t, &now, claude)
+	status, body := http.StatusBadGateway, ""
+	c.get = func(context.Context, *Auth, string) ([]byte, int) { return []byte(body), status }
+	published := 0
+	c.publish = func(context.Context, *Auth) { published++ }
+	names := configured("claude-a", "claude-b-20250929", "claude-b", "claude-b-latest", "claude-a(high)", "claude-a[1m]", "claude-gone", "claude-c-20250101")
+	step := func(after time.Duration, code int, data, want string, wantPublished int) {
+		t.Helper()
+		now, status, body = now.Add(after), code, data
+		c.Refresh(t.Context(), false)
+		if got := modelIDs(c.Configured(claude, names)); got != want || published != wantPublished {
+			t.Fatalf("offers %q published=%d, want %q %d", got, published, want, wantPublished)
+		}
+	}
+	const served = "alias-claude-a,alias-claude-b-20250929,alias-claude-b,alias-claude-b-latest,alias-claude-a(high),alias-claude-a[1m]"
+	step(0, http.StatusBadGateway, "", "", 1)
+	if !c.Unavailable("alias-claude-a") {
+		t.Fatal("a configured alias must be temporary while the list is loading")
+	}
+	step(catalogRetry, http.StatusOK, `{"data":[{"id":"claude/claude-a"},{"id":"claude-b-20250929"},{"id":"claude-c"}]}`, served, 2)
+	if c.Unavailable("alias-claude-gone") {
+		t.Fatal("a model the upstream does not list must be unknown, not temporary")
+	}
+	step(catalogTTL, http.StatusOK, `{"data":[{"id":"claude-gone"}]}`, "alias-claude-gone", 3)
+	step(catalogTTL, http.StatusUnauthorized, "", "", 4)
+	// Without a list endpoint only the configuration is left.
+	step(catalogRetry, http.StatusNotFound, "", modelIDs(names), 5)
+	if models, governed := c.Models(claude, nil); governed || models != nil || c.Unavailable("anything") {
+		t.Fatalf("named models governed=%v %q", governed, modelIDs(models))
+	}
+
+	// A named model of another vendor counts as long as the upstream lists it.
+	codex := &Auth{ID: "configured-codex", Provider: "codex", Status: StatusActive, Attributes: map[string]string{"api_key": "fixture", "base_url": "https://relay.test/v1", "models_hash": "x"}}
+	c, _ = newTestCatalog(t, &now, codex)
+	c.get = func(context.Context, *Auth, string) ([]byte, int) {
+		return []byte(`{"data":[{"id":"openai/gpt-a"},{"id":"vendor-chat"}]}`), http.StatusOK
+	}
+	c.Refresh(t.Context(), false)
+	if got := modelIDs(c.Configured(codex, configured("gpt-a", "vendor-chat", "gpt-b"))); got != "alias-gpt-a,alias-vendor-chat" {
+		t.Fatalf("codex key offers %q", got)
+	}
+	var off *UpstreamCatalog
+	if got := off.Configured(codex, configured("gpt-b")); len(got) != 1 {
+		t.Fatal("switched-off lists must leave the configuration alone")
+	}
+}
+
+// An upstream without a list endpoint offers nothing by itself, and that is an
+// answer rather than an outage.
+func TestUpstreamCatalogWithoutListEndpoint(t *testing.T) {
+	now := time.Unix(1234567, 0)
+	a := &Auth{ID: "no-list", Provider: "claude", Status: StatusActive, Attributes: map[string]string{"api_key": "fixture", "base_url": "https://relay.test"}}
+	c, _ := newTestCatalog(t, &now, a)
+	c.get = func(context.Context, *Auth, string) ([]byte, int) { return nil, http.StatusNotFound }
+	c.Refresh(t.Context(), false)
+	if models, governed := c.Models(a, []*registry.ModelInfo{{ID: "claude-builtin-only"}}); !governed || len(models) != 0 || c.Unavailable("claude-x") {
+		t.Fatalf("offers %q governed=%v unavailable=%v", modelIDs(models), governed, c.Unavailable("claude-x"))
 	}
 }

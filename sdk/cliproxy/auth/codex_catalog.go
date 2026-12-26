@@ -408,9 +408,16 @@ func (c *CodexCatalog) Models(a *Auth, metadata []*registry.ModelInfo) []*regist
 		}
 		out = append(out, &info)
 	}
-	// Image tools have a separate transport. The Codex text endpoint never
-	// attests their availability; keep the existing explicit tool definitions.
-	return registry.WithCodexBuiltins(out)
+	// Image tools have a separate transport and the account list never mentions
+	// them. Accept requests that name one, but do not offer it.
+	for _, image := range registry.WithCodexBuiltins(nil) {
+		if slices.ContainsFunc(out, func(m *registry.ModelInfo) bool { return m.ID == image.ID }) {
+			continue
+		}
+		image.Unlisted = true
+		out = append(out, image)
+	}
+	return out
 }
 
 func (c *CodexCatalog) Status(id string) map[string]any {

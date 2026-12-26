@@ -731,8 +731,8 @@ upstream:
 
 # Model lists are read from each upstream and refreshed about once a minute, for OAuth
 # accounts and API keys alike. A credential offers nothing until its upstream has answered.
-# Naming models under "models" replaces the upstream list for that key; this is required
-# for upstreams without a list endpoint, such as Vertex AI.
+# Naming models under "models" restricts a key to those that its upstream also lists. Only for
+# upstreams without a list endpoint, such as Vertex AI, are the names used as written.
 # Start the server with CPA_LIVE_MODELS=0 to use the compiled-in lists instead.
 
 # BEGIN API KEY EXAMPLES
