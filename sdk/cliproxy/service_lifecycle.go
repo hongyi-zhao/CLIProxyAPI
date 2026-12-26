@@ -271,7 +271,10 @@ func (s *Service) Run(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if model := os.Getenv("CPA_REQUIRED_MODEL"); model != "" && len(registry.GetGlobalRegistry().GetModelProviders(model)) == 0 && !s.coreManager.CodexCatalog().WaitingForEntitlement(model) {
+		// A list that has not loaded yet is no reason to stay down: start, and answer
+		// requests for the model with a temporary error until it has.
+		if model := os.Getenv("CPA_REQUIRED_MODEL"); model != "" && len(registry.GetGlobalRegistry().GetModelProviders(model)) == 0 &&
+			!s.coreManager.CodexCatalog().WaitingForEntitlement(model) && !s.coreManager.UpstreamCatalog().Unavailable(model) {
 			return fmt.Errorf("cliproxy: required model %q not registered, leaving connections queued", model)
 		}
 		log.Info("local model registration complete; ready to accept connections")
